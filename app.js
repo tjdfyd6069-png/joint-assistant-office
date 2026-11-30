@@ -1508,12 +1508,14 @@ function messageNode(m) {
 
 async function sendMessage(text, {
   pinned = false,
-  image = null,
+  image = undefined,
   name = state.profile.name,
   badge = state.profile.badge,
+  consume = true,
 } = {}) {
   const value = String(text || '').trim();
-  const rawImage = image ?? state.attach?.dataUrl ?? null;
+  // image 를 명시하면 그것만 쓰고(제미나이 답변 등), 아니면 입력창에 붙인 사진을 쓸니다.
+  const rawImage = image === undefined ? (state.attach?.dataUrl ?? null) : image;
   const attach = rawImage && IMAGE_RULES.validPrefix.test(String(rawImage)) ? rawImage : null;
   if (!value && !attach) return false;
 
@@ -1535,7 +1537,7 @@ async function sendMessage(text, {
     toast(errText(err));
     return false;
   }
-  clearComposerExtras();
+  if (consume) clearComposerExtras();
   if (state.room === 'chat') scrollChatToBottom(true);
   return true;
 }
@@ -1560,7 +1562,8 @@ async function sendChatMessage(text) {
   try {
     const answer = await requestGemini(prompt);
     if (!answer) throw new Error('제미나이 답변이 비어 있어요.');
-    await sendMessage(answer, { name: '제미나이', badge: '제미나이' });
+    // 답변이 오는 동안 입력창에 붙인 사진·답장은 건드리지 않습니다.
+    await sendMessage(answer, { name: '제미나이', badge: '제미나이', image: '', consume: false });
   } catch (err) {
     console.warn('[gemini] 요청 실패', err);
     toast(err.message || '제미나이 연결에 실패했어요');

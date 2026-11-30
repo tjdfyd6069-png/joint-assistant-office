@@ -31,6 +31,7 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 import v12_ranking_tests as V                                    # noqa: E402  (mock Firebase·헬퍼 재사용)
+import v11_kick_tests as K                                       # noqa: E402  (가짜 presence 헬퍼 재사용)
 from playwright.sync_api import sync_playwright                   # noqa: E402
 
 LIVE = "https://tjdfyd6069-png.github.io/joint-assistant-office/"
@@ -286,6 +287,33 @@ def t_kick_then_home_mobile(browser, base):
     return t_kick_then_home(browser, base, viewport=(390, 844))
 
 
+def t_lounge_kick_then_home(browser, base):
+    """☕ 탕비실 접속자 목록에서 내보낸 뒤에도 바로 첫 화면으로 돌아올 수 있다(390px)"""
+    ctx, page = V.open_page(browser, base, viewport=(390, 844),
+                            init_script=V.seed(db=K.presences(("p-bui", "부이", "부이"), ("p-oi", "오이", "오이"))),
+                            console=RES.console)
+    try:
+        V.wait_app(page)
+        page.wait_for_function("() => document.querySelectorAll('#lounge-people .person').length >= 3", timeout=8000)
+        open_room(page, "lounge")
+        page.wait_for_timeout(300)
+        V.DIALOGS.clear()
+        page.locator('#lounge-people .person[data-name="부이"] button[data-action="kick"]').dispatch_event("click")
+        page.wait_for_timeout(700)
+        check(V.DIALOGS and "부이" in V.DIALOGS[0], f"탕비실 내보내기 확인창: {V.DIALOGS}")
+        check(page.locator('#lounge-people .person[data-name="부이"]').count() == 0, "내보낸 사람은 접속자 목록에서 빠짐")
+        check(page.locator("#room-modal").is_visible(), "내보낸 뒤 탕비실 시트는 그대로")
+        check(page.locator("#sheet-back").is_visible() and page.locator("#sheet-home").is_visible(),
+              "탕비실에서도 헤더·하단 복귀 버튼 보임")
+        page.click("#sheet-home")
+        page.wait_for_timeout(400)
+        state = is_home(page)
+        check(state["room"] and state["map"], f"탕비실 내보내기 뒤 첫 화면 복귀: {state}")
+        return "탕비실에서 내보내기 → 첫 화면 복귀 OK"
+    finally:
+        ctx.close()
+
+
 def t_mobile_small_viewport(browser, base):
     """아이폰 키보드·툴바로 보이는 화면이 줄어도(가로 390 · --vvh 420px) 헤더가 화면 안에 있다"""
     ctx, page = open_page(browser, base, viewport=(390, 844))
@@ -477,6 +505,8 @@ def run_suite(browser, base):
     run("내보내기→복귀", t_kick_then_home, browser, base)
     section("6. 내보내기 후 첫 화면 복귀(모바일 390px)")
     run("내보내기→복귀 390px", t_kick_then_home_mobile, browser, base)
+    section("6-1. 탕비실에서 내보내기 후 복귀(390px)")
+    run("탕비실 내보내기→복귀", t_lounge_kick_then_home, browser, base)
     section("7. 모바일 줄어든 화면(키보드)")
     run("390px·--vvh 420px", t_mobile_small_viewport, browser, base)
     section("8. 대표실에서 연 순위 창")

@@ -664,7 +664,9 @@ def t_mobile(browser, base):
         check(page.is_visible("#attach-btn"), "📷 버튼 표시")
         box = page.locator("#chat-pane").bounding_box()
         check(box and box["x"] >= 0 and box["x"] + box["width"] <= 391, f"채팅 패널 폭: {box}")
-        page.screenshot(path=os.path.join(HERE, "mobile-v9.png"), full_page=False)
+        comp = page.locator("#chat-form").bounding_box()
+        check(comp and comp["width"] > 300, f"입력창 폭: {comp}")
+        page.screenshot(path=os.path.join(HERE, "mobile-v9.png"), full_page=True)
         # 모바일에서 전송/첨부 동작
         page.set_input_files("#file-input", os.path.join(HERE, "fixture-photo-1400.png"))
         page.wait_for_selector("#attach-bar:not([hidden])", timeout=8000)

@@ -212,7 +212,7 @@ gh api -X POST repos/tjdfyd6069-png/joint-assistant-office/pages \
 - **지도 아바타** — Firebase `presence.room` 기준으로 방 핀 위에 모입니다. 로컬 미리보기에서는 내 아바타만 보입니다.
 - **작업실 알림** — UI에서 추가·이동할 때만 기록하고, 1.5초 안의 같은 동작은 한 번만 남겨 되풀이를 막습니다.
 - **알림** — 채팅 헤더 🔔/🔕 상태는 `localStorage`(`joffice.sound`)에 기억됩니다.
-- 캐시 갱신: `index.html`의 `styles.css?v=9`, `app.js?v=9`, `app.js`의 `config.js?v=9`.
+- 캐시 갱신: `index.html`의 `styles.css?v=10`, `app.js?v=10`, `app.js`의 `config.js?v=10`.
 
 테스트(로컬·배포본 모두, Firebase는 가로채서 실제 방에 쓰지 않음):
 

@@ -839,6 +839,16 @@ select {
 }
 .composer textarea:focus { box-shadow: none; }
 .composer .send { padding: 9px 15px; }
+.composer { gap: 6px; }
+.composer textarea { flex: 1 1 auto; min-width: 0; }
+.composer .ask-gemini {
+  flex: 0 0 auto;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #fff7e9;
+}
+.composer .send { padding: 9px 13px; }
 
 /* 작업실 */
 .add-form {
@@ -1373,6 +1383,9 @@ body.attaching .composer-btn { opacity: .45; }
   .map-avatar { width: 16px; height: 16px; font-size: 9px; border-width: 1px; }
   .resp-strip { gap: 4px; }
   .resp-title { font-size: 9.5px; }
+  .composer .ask-gemini { padding: 8px 9px; font-size: 11.5px; }
+  .composer .send { padding: 8px 11px; }
+  .composer-btn { width: 30px; height: 30px; font-size: 14px; }
 }
 
 @media (hover: none) {

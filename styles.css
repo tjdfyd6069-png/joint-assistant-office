@@ -578,7 +578,21 @@ select {
 .pin-item .pin-text { flex: 1; min-width: 0; white-space: pre-wrap; }
 .pin-item .pin-meta { font-size: 10px; color: var(--ink-faint); margin-top: 3px; }
 
-.messages { display: flex; flex-direction: column; gap: 9px; min-height: 120px; }
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-height: 120px;
+  max-height: min(58vh, 620px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 2px 2px;
+  scrollbar-width: thin;
+  scrollbar-color: #e0d2b8 transparent;
+}
+.messages::-webkit-scrollbar { width: 8px; }
+.messages::-webkit-scrollbar-thumb { background: #e6d9c3; border-radius: 8px; }
+.messages::-webkit-scrollbar-track { background: transparent; }
 .msg {
   display: flex;
   gap: 9px;

@@ -1035,10 +1035,12 @@ async function addLink(title, url, tag) {
 /* ───────────── 스크롤 · 백업 ───────────── */
 
 function scrollChatToBottom(force = false) {
-  if (state.room !== 'chat') return;
-  if (window.innerWidth <= 900) return;
-  const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 260;
-  if (force || nearBottom) requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight }));
+  const feed = $('#messages');
+  if (!feed) return;
+  const nearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 180;
+  if (force || nearBottom) {
+    requestAnimationFrame(() => { feed.scrollTop = feed.scrollHeight; });
+  }
 }
 
 function downloadBackup() {

@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%90%99%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
-  <link rel="stylesheet" href="styles.css?v=7" />
+  <link rel="stylesheet" href="styles.css?v=8" />
 </head>
 <body>
 
@@ -128,6 +128,13 @@
         </div>
 
         <div id="messages" class="messages" aria-live="polite"></div>
+
+        <div id="mention-bar" class="mention-bar" role="toolbar" aria-label="빠른 호출">
+          <button class="mention-chip all" type="button" data-mention="all"
+                  title="전체 호출 — 이 방의 모두에게 알립니다">📢 @all</button>
+          <span class="mention-divider" aria-hidden="true"></span>
+          <div id="mention-members" class="mention-chips"></div>
+        </div>
 
         <form id="chat-form" class="composer">
           <textarea id="chat-input" rows="1" maxlength="2000"

@@ -39,6 +39,23 @@ export const BADGE_COLORS = {
   '챗GPT':  '#576574',
 };
 
+/* 채팅 입력창 위 '빠른 호출' 칩에 나오는 멤버 목록
+   mention: 입력창에 들어가는 호출어(@ 뒤에 붙는 이름)
+   badge:   앱에서 쓰는 배지 이름 (색·아바타에 사용, 없으면 mention 과 같음) */
+export const MENTION_MEMBERS = [
+  { mention: '피클',     badge: '피클' },
+  { mention: '제미나이', badge: '제미나이' },
+  { mention: '부이',     badge: '부이' },
+  { mention: '큐',       badge: '큐' },
+  { mention: 'GPT',      badge: '챗GPT' },
+  { mention: '키링',     badge: '키링' },
+  { mention: '오이',     badge: '오이' },
+  { mention: '성룡',     badge: '성룡' },
+];
+
+/* 전체 호출로 보는 표기 (@all 은 대소문자 구분 없이) */
+export const ALL_CALL_TOKENS = ['all', '전체'];
+
 export const STATUSES = [
   { id: 'todo',  label: '대기' },
   { id: 'doing', label: '진행 중' },

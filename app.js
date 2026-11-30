@@ -3,7 +3,7 @@
    저장소: Firebase Realtime Database (설정 시) / localStorage (미설정 시)
    ══════════════════════════════════════════════════════════════ */
 
-import { ROOM, BADGES, BADGE_COLORS, STATUSES } from './config.js';
+import { ROOM, BADGES, BADGE_COLORS, STATUSES, MENTION_MEMBERS, ALL_CALL_TOKENS } from './config.js';
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
 
 const GEMINI_FUNCTION_URL = 'https://asia-southeast1-' + firebaseConfig.projectId + '.cloudfunctions.net/askGemini';
@@ -77,6 +77,74 @@ const linkify = (escaped) =>
     const tail = m.slice(clean.length);
     return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${tail}`;
   });
+
+/* ───────────── 멘션(@all · @이름) ─────────────
+   사용자 글은 절대 innerHTML 로 넣지 않고, 텍스트 노드와 만든 요소로만 꾸밉니다. */
+
+const MENTION_WORD = /[A-Za-z0-9가-힣_]/;
+const RICH_RE = new RegExp(
+  `https?:\\/\\/[^\\s<>"']+|@(?:${ALL_CALL_TOKENS.join('|')}|[A-Za-z0-9가-힣_]{1,20})`,
+  'gi',
+);
+const ALL_CALL_RE = new RegExp(`@(?:${ALL_CALL_TOKENS.join('|')})(?![A-Za-z0-9가-힣_])`, 'i');
+const allCallText = (text) => ALL_CALL_RE.test(String(text ?? ''));
+
+/** createElement 헬퍼 — 자식에 문자열/노드 모두 허용 */
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value == null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'text') node.textContent = String(value);
+    else if (key === 'style') node.style.cssText = value;
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child == null || child === false) continue;
+    node.append(child.nodeType ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+/**
+ * 멘션·링크를 살린 텍스트 조각(DocumentFragment)을 만듭니다.
+ * esc() + innerHTML 대신 노드로 만들어 XSS 여지가 없습니다.
+ */
+function richFragment(text) {
+  const raw = String(text ?? '');
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  for (const match of raw.matchAll(RICH_RE)) {
+    const token = match[0];
+    const start = match.index ?? 0;
+    if (token[0] === '@' && start > 0 && MENTION_WORD.test(raw[start - 1])) continue;
+
+    if (start > last) frag.append(raw.slice(last, start));
+
+    if (token[0] === '@') {
+      frag.append(el('span', { class: `mention${allCallText(token) ? ' all' : ''}`, text: token }));
+    } else {
+      const clean = token.replace(/[.,;:!?)\]]+$/, '');
+      const href = safeUrl(clean);
+      if (href) {
+        frag.append(el('a', { href, target: '_blank', rel: 'noopener noreferrer', text: clean }));
+        if (token.length > clean.length) frag.append(token.slice(clean.length));
+      } else {
+        frag.append(token);
+      }
+    }
+    last = start + token.length;
+  }
+  if (last < raw.length) frag.append(raw.slice(last));
+  return frag;
+}
+
+/** @all 감지 + 강조 표시가 들어간 본문 */
+function richText(line, className = 'rich') {
+  const box = el('div', { class: className });
+  box.append(richFragment(line));
+  return box;
+}
 
 let toastTimer = null;
 function toast(msg) {
@@ -437,6 +505,7 @@ async function enterApp() {
   renderTaskAssignees();
   buildPins();
   buildQuickbar();
+  buildMentionBar();
   renderClock();
   setInterval(renderClock, 20_000);
 
@@ -721,22 +790,33 @@ function renderCeo() {
   const pinned = d.messages.filter((m) => m.pinned).sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const notices = $('#ceo-notices');
   if (notices) {
-    notices.innerHTML = pinned.length
-      ? pinned
-          .slice(0, 6)
-          .map(
-            (m) => `
-        <div class="notice">
-          <span class="avatar" style="background:${colorOf(m.badge)};width:28px;height:28px;border-radius:9px;font-size:12px">${esc(initialOf(m.name))}</span>
-          <div class="n-body">
-            <div class="n-text">${linkify(esc(m.text))}</div>
-            <div class="n-meta">${esc(m.name)} · ${esc(m.badge)} · ${fmtTime(m.ts)}</div>
-          </div>
-          <button class="mini-btn" data-action="unpin" data-id="${esc(m.id)}" title="공지 내리기">📌</button>
-        </div>`,
-          )
-          .join('')
-      : `<div class="empty" style="padding:20px 12px"><span class="big">📌</span>아직 공지가 없어요.<br>아래에 한 줄 남기면 여기에 고정됩니다.</div>`;
+    if (pinned.length) {
+      notices.replaceChildren(
+        ...pinned.slice(0, 6).map((m) =>
+          el('div', { class: `notice${allCallText(m.text) ? ' all-call' : ''}` },
+            el('span', {
+              class: 'avatar',
+              style: `background:${colorOf(m.badge)};width:28px;height:28px;border-radius:9px;font-size:12px`,
+              text: initialOf(m.name),
+            }),
+            el('div', { class: 'n-body' },
+              richText(m.text, 'n-text'),
+              el('div', { class: 'n-meta', text: `${m.name} · ${m.badge} · ${fmtTime(m.ts)}` }),
+            ),
+            el('button', { class: 'mini-btn', 'data-action': 'unpin', 'data-id': m.id, title: '공지 내리기', text: '📌' }),
+          ),
+        ),
+      );
+    } else {
+      notices.replaceChildren(
+        el('div', { class: 'empty', style: 'padding:20px 12px' },
+          el('span', { class: 'big', text: '📌' }),
+          '아직 공지가 없어요.',
+          el('br'),
+          '아래에 한 줄 남기면 여기에 고정됩니다.',
+        ),
+      );
+    }
   }
   const count = $('#ceo-notice-count');
   if (count) count.textContent = pinned.length ? `${pinned.length}건` : '';
@@ -870,48 +950,24 @@ function renderMessages(wasFirst = false) {
   const pinnedList = $('#pinned-list');
   if (pinned.length) {
     wrap.hidden = false;
-    pinnedList.innerHTML = pinned
-      .map(
-        (m) => `
-        <div class="pin-item">
-          <span class="avatar" style="background:${colorOf(m.badge)};width:26px;height:26px;border-radius:8px;font-size:12px">${esc(initialOf(m.name))}</span>
-          <div class="pin-text">${linkify(esc(m.text))}
-            <div class="pin-meta">${esc(m.name)} · ${esc(m.badge)} · ${fmtTime(m.ts)}</div>
-          </div>
-          <button class="mini-btn" data-action="pin" data-id="${esc(m.id)}" title="고정 해제">📌</button>
-        </div>`,
-      )
-      .join('');
+    pinnedList.replaceChildren(...pinned.map(pinnedNode));
   } else {
     wrap.hidden = true;
-    pinnedList.innerHTML = '';
+    pinnedList.replaceChildren();
   }
 
   const feed = $('#messages');
   if (!list.length) {
-    feed.innerHTML = `<div class="empty"><span class="big">💬</span>아직 메모가 없어요.<br>첫 번째 메모를 남겨 보세요.</div>`;
+    feed.replaceChildren(
+      el('div', { class: 'empty' },
+        el('span', { class: 'big', text: '💬' }),
+        '아직 메모가 없어요.',
+        el('br'),
+        '첫 번째 메모를 남겨 보세요.',
+      ),
+    );
   } else {
-    feed.innerHTML = list
-      .map(
-        (m) => `
-        <article class="msg${m.pinned ? ' pinned' : ''}" data-id="${esc(m.id)}">
-          <span class="avatar" style="background:${colorOf(m.badge)}">${esc(initialOf(m.name))}</span>
-          <div class="msg-body">
-            <div class="msg-head">
-              <span class="msg-name">${esc(m.name)}</span>
-              <span class="badge" style="background:color-mix(in srgb, ${colorOf(m.badge)} 14%, white);color:${colorOf(m.badge)}">${esc(m.badge)}</span>
-              <span class="msg-time">${fmtTime(m.ts)}</span>
-              ${m.pinned ? '<span class="msg-pin-mark" title="고정된 메모">📌</span>' : ''}
-            </div>
-            <div class="msg-text">${linkify(esc(m.text))}</div>
-          </div>
-          <div class="msg-actions">
-            <button class="mini-btn" data-action="pin" data-id="${esc(m.id)}" title="${m.pinned ? '고정 해제' : '공지·고정하기'}">${m.pinned ? '📍' : '📌'}</button>
-            <button class="mini-btn danger" data-action="del" data-id="${esc(m.id)}" title="삭제">🗑</button>
-          </div>
-        </article>`,
-      )
-      .join('');
+    feed.replaceChildren(...list.map(messageNode));
   }
 
   scrollChatToBottom(wasFirst);
@@ -935,6 +991,60 @@ async function requestGemini(prompt) {
   if (!response.ok) throw new Error(result.error || '제미나이에게 연결하지 못했어요.');
   return String(result.answer || '').trim();
 }
+const badgeStyle = (badge) =>
+  `background:color-mix(in srgb, ${colorOf(badge)} 14%, white);color:${colorOf(badge)}`;
+
+/** 고정 메모(핀) 한 줄 */
+function pinnedNode(m) {
+  return el('div', { class: `pin-item${allCallText(m.text) ? ' all-call' : ''}` },
+    el('span', {
+      class: 'avatar',
+      style: `background:${colorOf(m.badge)};width:26px;height:26px;border-radius:8px;font-size:12px`,
+      text: initialOf(m.name),
+    }),
+    el('div', { class: 'pin-text' },
+      richFragment(m.text),
+      el('div', { class: 'pin-meta', text: `${m.name} · ${m.badge} · ${fmtTime(m.ts)}` }),
+    ),
+    el('button', { class: 'mini-btn', 'data-action': 'pin', 'data-id': m.id, title: '고정 해제', text: '📌' }),
+  );
+}
+
+/** 회의실 메시지 한 개 */
+function messageNode(m) {
+  const allCall = allCallText(m.text);
+  const head = el('div', { class: 'msg-head' },
+    el('span', { class: 'msg-name', text: m.name }),
+    el('span', { class: 'badge', style: badgeStyle(m.badge), text: m.badge }),
+    el('span', { class: 'msg-time', text: fmtTime(m.ts) }),
+    allCall ? el('span', { class: 'msg-all-pill', text: '📢 전체 호출' }) : null,
+    m.pinned ? el('span', { class: 'msg-pin-mark', title: '고정된 메모', text: '📌' }) : null,
+  );
+
+  const article = el('article', {
+    class: `msg${m.pinned ? ' pinned' : ''}${allCall ? ' all-call' : ''}`,
+    'data-id': m.id,
+    'data-all': allCall ? '1' : null,
+  },
+    el('span', { class: 'avatar', style: `background:${colorOf(m.badge)}`, text: initialOf(m.name) }),
+    el('div', { class: 'msg-body' },
+      head,
+      richText(m.text, 'msg-text'),
+    ),
+    el('div', { class: 'msg-actions' },
+      el('button', {
+        class: 'mini-btn',
+        'data-action': 'pin',
+        'data-id': m.id,
+        title: m.pinned ? '고정 해제' : '공지·고정하기',
+        text: m.pinned ? '📍' : '📌',
+      }),
+      el('button', { class: 'mini-btn danger', 'data-action': 'del', 'data-id': m.id, title: '삭제', text: '🗑' }),
+    ),
+  );
+  return article;
+}
+
 async function sendMessage(text, { pinned = false, name = state.profile.name, badge = state.profile.badge } = {}) {
   const value = String(text || '').trim();
   if (!value) return false;
@@ -955,6 +1065,80 @@ async function sendMessage(text, { pinned = false, name = state.profile.name, ba
   }
   if (state.room === 'chat') scrollChatToBottom(true);
   return true;
+}
+
+/* ───────────── 빠른 호출 칩 (@all · @이름) ───────────── */
+
+function buildMentionBar() {
+  const box = $('#mention-members');
+  if (!box) return;
+  box.replaceChildren(
+    ...MENTION_MEMBERS.map((m) =>
+      el('button', {
+        class: 'mention-chip',
+        type: 'button',
+        'data-mention': m.mention,
+        title: `@${m.mention} 호출`,
+        text: `@${m.mention}`,
+      }),
+    ),
+  );
+}
+
+/** @all / @이름 토큰이 이미 들어 있는지 */
+function hasMentionToken(value, token) {
+  const word = token.replace(/^@/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`@${word}(?![A-Za-z0-9가-힣_])`, 'i').test(value);
+}
+
+/** 입력창 커서 자리에 호출어를 넣고 포커스합니다. */
+function insertMention(name) {
+  const input = $('#chat-input');
+  if (!input) return;
+  const token = `@${name}`;
+  const value = input.value;
+
+  if (hasMentionToken(value, token)) {
+    input.focus();
+    toast(`이미 ${token} 이(가) 들어 있어요`);
+    return;
+  }
+
+  const focused = document.activeElement === input;
+  let start = focused ? (input.selectionStart ?? value.length) : value.length;
+  let end = focused ? (input.selectionEnd ?? value.length) : value.length;
+  if (start > value.length) start = value.length;
+  if (end > value.length) end = value.length;
+
+  const before = value.slice(0, start);
+  const needsSpace = before.length > 0 && !/\s$/.test(before);
+  const snippet = `${needsSpace ? ' ' : ''}${token} `;
+
+  if (typeof input.setRangeText === 'function') {
+    input.setRangeText(snippet, start, end, 'end');
+  } else {
+    input.value = `${before}${snippet}${value.slice(end)}`;
+  }
+
+  autoGrow(input);
+  input.focus();
+  const pos = (start + snippet.length);
+  try { input.setSelectionRange(pos, pos); } catch { /* 무시 */ }
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function bindMentionBar() {
+  const bar = $('#mention-bar');
+  if (!bar) return;
+  // 버튼을 눌러도 입력창 커서·선택이 유지되도록 기본 포커스 이동을 막습니다.
+  bar.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.mention-chip')) e.preventDefault();
+  });
+  bar.addEventListener('click', (e) => {
+    const chip = e.target.closest('.mention-chip');
+    if (!chip) return;
+    insertMention(chip.dataset.mention || '');
+  });
 }
 
 /* ───────────── 할 일 ───────────── */
@@ -1212,6 +1396,7 @@ function bindEvents() {
   $('#messages').addEventListener('click', onMessageAction);
   $('#pinned-list').addEventListener('click', onMessageAction);
   $('#ceo-notices').addEventListener('click', onMessageAction);
+  bindMentionBar();
 
   $('#notice-form').addEventListener('submit', async (e) => {
     e.preventDefault();

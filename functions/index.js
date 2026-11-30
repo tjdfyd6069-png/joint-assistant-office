@@ -67,8 +67,8 @@ exports.askGemini = onRequest(
     }
 
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-    if (!prompt || prompt.length > 1200) {
-      res.status(400).json({ error: '질문은 1~1,200자까지 입력해 주세요.' });
+    if (!prompt || prompt.length > 2000) {
+      res.status(400).json({ error: '질문은 1~2,000자까지 입력해 주세요.' });
       return;
     }
     if (!GEMINI_API_KEY.value()) {

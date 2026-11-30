@@ -1067,6 +1067,32 @@ async function sendMessage(text, { pinned = false, name = state.profile.name, ba
   return true;
 }
 
+async function sendChatMessage(text) {
+  const prompt = String(text || '').trim();
+  if (!prompt) return false;
+  if (prompt.length > 2000) {
+    toast('메시지는 2,000자까지 보낼 수 있어요');
+    return false;
+  }
+
+  const saved = await sendMessage(prompt);
+  if (!saved) return false;
+  if (state.mode !== 'firebase') {
+    toast('제미나이 답변은 Firebase 실시간 연결 후 사용할 수 있어요');
+    return true;
+  }
+
+  try {
+    const answer = await requestGemini(prompt);
+    if (!answer) throw new Error('제미나이 답변이 비어 있어요.');
+    await sendMessage(answer, { name: '제미나이', badge: '제미나이' });
+  } catch (err) {
+    console.warn('[gemini] 요청 실패', err);
+    toast(err.message || '제미나이 연결에 실패했어요');
+  }
+  return true;
+}
+
 /* ───────────── 빠른 호출 칩 (@all · @이름) ───────────── */
 
 function buildMentionBar() {
@@ -1341,12 +1367,25 @@ function autoGrow(el) {
 function bindEvents() {
   const chatForm = $('#chat-form');
   const chatInput = $('#chat-input');
+  const sendButton = chatForm.querySelector('button[type="submit"]');
+  const askButton = $('#ask-gemini-btn');
+  let chatSendInProgress = false;
   chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const ok = await sendMessage(chatInput.value);
-    if (ok) {
-      chatInput.value = '';
-      autoGrow(chatInput);
+    if (chatSendInProgress) return;
+    chatSendInProgress = true;
+    sendButton.disabled = true;
+    askButton.disabled = true;
+    try {
+      const ok = await sendChatMessage(chatInput.value);
+      if (ok) {
+        chatInput.value = '';
+        autoGrow(chatInput);
+      }
+    } finally {
+      chatSendInProgress = false;
+      sendButton.disabled = false;
+      askButton.disabled = false;
       chatInput.focus();
     }
   });
@@ -1357,31 +1396,19 @@ function bindEvents() {
       chatInput.focus();
       return;
     }
-    if (prompt.length > 1200) {
-      toast('제미나이 질문은 1,200자까지 입력할 수 있어요');
-      return;
-    }
-    if (state.mode !== 'firebase') {
-      toast('Firebase 실시간 연결 후 사용할 수 있어요');
-      return;
-    }
-
-    const askButton = $('#ask-gemini-btn');
+    if (chatSendInProgress) return;
+    chatSendInProgress = true;
     askButton.disabled = true;
+    sendButton.disabled = true;
     try {
-      const saved = await sendMessage(prompt);
+      const saved = await sendChatMessage(prompt);
       if (!saved) return;
       chatInput.value = '';
       autoGrow(chatInput);
-
-      const answer = await requestGemini(prompt);
-      if (!answer) throw new Error('제미나이 답변이 비어 있어요.');
-      await sendMessage(answer, { name: '제미나이', badge: '제미나이' });
-    } catch (err) {
-      console.warn('[gemini] 요청 실패', err);
-      toast(err.message || '제미나이 연결에 실패했어요');
     } finally {
+      chatSendInProgress = false;
       askButton.disabled = false;
+      sendButton.disabled = false;
       chatInput.focus();
     }
   });

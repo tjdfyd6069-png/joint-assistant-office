@@ -758,8 +758,8 @@ def capture_shots(browser, base, suffix):
 def live_assets():
     section("배포 파일 확인 (v13)")
     marks = {
-        # 버전 쿼리(?v=13 …)는 숫자만 바뀌므로 정규식으로 확인합니다.
-        "index.html": [r"styles\.css\?v=\d+", r"app\.js\?v=\d+", 'id="rank-btn"', 'id="rank-modal"',
+        # 버전 쿼리(?v=13 …)는 파일 안에 그대로 들어 있는지 봅니다(부분 문자열 검사).
+        "index.html": ["styles.css?v=13", "app.js?v=13", 'id="rank-btn"', 'id="rank-modal"',
                        'id="rank-hero"', 'id="rank-zero"', 'id="rank-list"', 'id="ceo-rank-mini"',
                        'id="sheet-back"', 'id="sheet-home"'],
         "app.js": ["rankRows", "taskStatsFor", "activeStatsFor", "taskTimePatch", "startWorkClock",

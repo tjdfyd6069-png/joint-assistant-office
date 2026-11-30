@@ -421,7 +421,7 @@ def capture_shots(browser, base, suffix):
 def live_assets():
     section("배포 파일 확인 (v13)")
     marks = {
-        "index.html": [r"styles\.css\?v=13", r"app\.js\?v=13", 'id="sheet-back"', 'id="sheet-home"',
+        "index.html": [r"styles\.css\?v=\d+", r"app\.js\?v=\d+", 'id="sheet-back"', 'id="sheet-home"',
                        'id="rank-back"', 'id="rank-home"', 'class="sheet-foot"'],
         "app.js": ["goHome", "clearRoomHash", "syncViewport", "keepSheetScroll", "sheet-back", "sheet-home"],
         "styles.css": ["sheet-back-btn", "sheet-foot", "sheet-head", "sticky", "vvh"],
@@ -436,7 +436,7 @@ def live_assets():
         except Exception as exc:  # noqa: BLE001
             RES.fail(f"HTTP {path or 'index'}", str(exc))
             continue
-        missing = [m for m in marks.get(name, []) if m not in body]
+        missing = [m for m in marks.get(name, []) if not re.search(m, body)]
         if missing:
             RES.fail(f"HTTP {status} {path or 'index'}", f"빠진 표식: {missing}")
         else:

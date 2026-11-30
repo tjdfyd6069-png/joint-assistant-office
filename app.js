@@ -367,9 +367,18 @@ function saveProfile() {
 
 /* ───────────── 앱 진입 ───────────── */
 
+function stripPinParam() {
+  const params = new URLSearchParams(location.search);
+  if (!params.has('pin')) return;
+  params.delete('pin');
+  const qs = params.toString();
+  history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+}
+
 async function enterApp() {
   $('#lock').hidden = true;
   $('#app').hidden = false;
+  stripPinParam();
   renderMe();
   renderConnPill();
   renderTaskAssignees();
@@ -592,7 +601,7 @@ function renderMessages(wasFirst = false) {
 
 async function sendMessage(text) {
   const value = String(text || '').trim();
-  if (!value) return;
+  if (!value) return false;
   const item = {
     id: uid(),
     name: state.profile.name,
@@ -606,9 +615,10 @@ async function sendMessage(text) {
   } catch (err) {
     console.error(err);
     toast('전송에 실패했어요. 연결을 확인해 주세요.');
-    return;
+    return false;
   }
   scrollChatToBottom(true);
+  return true;
 }
 
 /* ───────────── 할 일 ───────────── */
@@ -661,7 +671,7 @@ function taskCard(t) {
 
 async function addTask(title, assignee) {
   const value = String(title || '').trim();
-  if (!value) return;
+  if (!value) return false;
   const item = {
     id: uid(),
     title: value.slice(0, 120),
@@ -672,8 +682,10 @@ async function addTask(title, assignee) {
   };
   try {
     await state.store.add('tasks', item);
+    return true;
   } catch {
     toast('추가에 실패했어요');
+    return false;
   }
 }
 
@@ -732,8 +744,8 @@ function renderLinks() {
 
 async function addLink(title, url, tag) {
   const clean = safeUrl(url);
-  if (!String(title || '').trim()) return toast('제목을 입력해 주세요');
-  if (!clean) return toast('http(s) 주소를 입력해 주세요');
+  if (!String(title || '').trim()) { toast('제목을 입력해 주세요'); return false; }
+  if (!clean) { toast('http(s) 주소를 입력해 주세요'); return false; }
   const item = {
     id: uid(),
     title: String(title).trim().slice(0, 80),
@@ -744,8 +756,10 @@ async function addLink(title, url, tag) {
   };
   try {
     await state.store.add('links', item);
+    return true;
   } catch {
     toast('추가에 실패했어요');
+    return false;
   }
 }
 
@@ -778,9 +792,12 @@ function bindEvents() {
   chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const text = chatInput.value;
-    chatInput.value = '';
-    autoGrow(chatInput);
-    await sendMessage(text);
+    const ok = await sendMessage(text);
+    if (ok) {
+      chatInput.value = '';
+      autoGrow(chatInput);
+      chatInput.focus();
+    }
   });
   chatInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -796,10 +813,10 @@ function bindEvents() {
   $('#task-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const titleEl = $('#task-title');
-    const title = titleEl.value;
     const assignee = $('#task-assignee').value;
-    titleEl.value = '';
-    await addTask(title, assignee);
+    const done = await addTask(titleEl.value, assignee);
+    if (done) titleEl.value = '';
+    titleEl.focus();
   });
 
   $('.board').addEventListener('click', async (e) => {
@@ -823,9 +840,8 @@ function bindEvents() {
     const t = $('#link-title');
     const u = $('#link-url');
     const g = $('#link-tag');
-    const title = t.value, url = u.value, tag = g.value;
-    t.value = ''; u.value = ''; g.value = '';
-    await addLink(title, url, tag);
+    const ok = await addLink(t.value, u.value, g.value);
+    if (ok) { t.value = ''; u.value = ''; g.value = ''; t.focus(); }
   });
 
   $('#tag-filter').addEventListener('click', (e) => {

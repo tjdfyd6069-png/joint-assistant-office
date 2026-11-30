@@ -680,7 +680,13 @@ function switchTab(tab, opts = {}) {
   }
 }
 
+function isNarrow() {
+  return window.innerWidth <= 900;
+}
+
 function scrollChatToBottom(force = false) {
+  // 모바일에서는 지도가 먼저 보이도록 자동 스크롤하지 않는다
+  if (isNarrow()) return;
   const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 260;
   if (force || nearBottom) requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight }));
 }

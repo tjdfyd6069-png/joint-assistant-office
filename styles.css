@@ -516,9 +516,14 @@ body.kicked-out .topbar, body.kicked-out .workspace, body.kicked-out .foot { dis
 
 /* ───────── 방 시트(모달) ───────── */
 
+/* v13: 모바일 키보드·툴바로 보이는 화면이 줄어도 시트가 화면 밖으로 밀리지 않도록
+   visualViewport 높이(--vvh)에 맞춥니다. (app.js syncViewport 가 값을 넣습니다) */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
+  top: var(--vv-top, 0px);
+  bottom: auto;
+  height: var(--vvh, 100%);
   z-index: 80;
   background: rgba(58, 44, 26, .42);
   backdrop-filter: blur(3px);
@@ -531,6 +536,7 @@ body.kicked-out .topbar, body.kicked-out .workspace, body.kicked-out .foot { dis
 .sheet {
   width: min(720px, 100%);
   max-height: min(86vh, 860px);
+  max-height: min(calc(var(--vvh, 86vh) * .9), 860px);
   background: var(--paper);
   border-radius: 24px;
   box-shadow: var(--shadow-lg);
@@ -541,6 +547,10 @@ body.kicked-out .topbar, body.kicked-out .workspace, body.kicked-out .foot { dis
   animation: rise .22s cubic-bezier(.2, .8, .2, 1) both;
 }
 .sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -549,14 +559,61 @@ body.kicked-out .topbar, body.kicked-out .workspace, body.kicked-out .foot { dis
   background: linear-gradient(180deg, #fffdf9, #fbf5e9);
 }
 .sheet-head .room-title { flex: 1; }
-.sheet-body { padding: 14px; overflow-y: auto; overscroll-behavior: contain; }
+
+/* v13: 어느 방에서든 눈에 띄는 '← 첫 화면' 복귀 버튼 */
+.sheet-back-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: -.02em;
+  padding: 9px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sheet-back-btn:hover { background: #fdf4e4; border-color: var(--gold); color: var(--gold-deep); }
+.sheet-back-btn:active { transform: translateY(1px); }
+.sheet-back-btn span { font-size: 13px; line-height: 1; }
+
+.sheet-body { flex: 1 1 auto; min-height: 0; padding: 14px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .sheet-body .card { margin-bottom: 12px; }
 .sheet-body .card:last-child { margin-bottom: 0; }
 
+/* v13: 시트 하단 고정 복귀 바 — 스크롤을 어디에 두었든 항상 보입니다 */
+.sheet-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: #fffdf9;
+}
+.sheet-foot .sheet-home { flex: 1 1 auto; }
+.sheet-foot .sheet-home span { font-size: 15px; }
+
 @media (max-width: 560px) {
   .sheet-backdrop { padding: 0; align-items: flex-end; }
-  .sheet { width: 100%; max-height: 88vh; border-radius: 22px 22px 0 0; }
+  .sheet {
+    width: 100%;
+    max-height: 88vh;
+    /* 위쪽으로 최소 56px 는 비워 둡니다 — 바깥을 눌러 닫을 수 있는 자리 */
+    max-height: max(240px, calc(var(--vvh, 88vh) - 56px));
+    border-radius: 22px 22px 0 0;
+  }
+  .sheet-head { padding: 11px 12px; gap: 8px; }
+  .sheet-head .room-emoji { display: none; }
+  .sheet-back-btn { padding: 8px 10px; font-size: 11.5px; }
   .sheet-body { padding: 12px; }
+  .sheet-foot { padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); }
 }
 
 .panels { min-width: 0; }

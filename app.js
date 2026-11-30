@@ -6,7 +6,7 @@
 import {
   ROOM, BADGES, BADGE_COLORS, STATUSES, MENTION_MEMBERS, ALL_CALL_TOKENS,
   ALL_RESPONSE_MEMBERS, QUICK_TAGS, IMAGE_RULES, KNOWN_MEMBERS,
-} from './config.js?v=12';   // v12: 순위·캐시 버스팅까지 한 번에 받기
+} from './config.js?v=13';   // v13: 첫 화면 복귀 버튼·캐시 버스팅
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
 
 /* ───────────── 방 정의 ───────────── */
@@ -920,6 +920,18 @@ function syncTopOffset() {
   document.documentElement.style.setProperty('--top-offset', `${h + 8}px`);
 }
 
+/** v13: 아이폰 키보드·사파리 툴바로 '보이는 화면'이 줄어도 방 시트가
+    화면 위로 밀려 올라가 헤더(✕·← 첫 화면)가 사라지지 않도록 --vvh 를 맞춥니다. */
+function syncViewport() {
+  const vv = window.visualViewport;
+  const h = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  if (!h) return;
+  const root = document.documentElement;
+  root.style.setProperty('--vvh', `${Math.round(h)}px`);
+  root.style.setProperty('--vv-top', `${Math.round(top)}px`);
+}
+
 const RULES_HINT =
   '<br>Firebase 콘솔 → Realtime Database → <b>규칙</b>에 README의 규칙 JSON을 붙여 넣고 <b>게시</b>해 주세요.';
 
@@ -1463,24 +1475,51 @@ function openSheet(roomId) {
   if (roomId === 'ceo') renderCeo();
   setPresenceRoom(roomId);
 
+  syncViewport();
   const modal = $('#room-modal');
   modal.hidden = false;
   document.body.style.overflow = 'hidden';
+  const body = $('#room-modal .sheet-body');
+  if (body) body.scrollTop = 0;
   clearTimeout(sheetFocusTimer);
   sheetFocusTimer = setTimeout(() => {
     if (!modal.hidden) $('#sheet-close')?.focus();
   }, 60);
 }
 
-function closeSheet() {
+/** 방을 닫고 사무실 지도(첫 화면)로 돌아갈 때 URL 의 방 해시도 지웁니다.
+    해시가 남아 있으면 새로고침·재입장 때 다시 그 방부터 열려 첫 화면으로 돌아오지 못합니다. */
+function clearRoomHash() {
+  if (!location.hash) return;
+  try {
+    history.replaceState(null, '', `${location.pathname}${location.search}`);
+  } catch { /* 파일 모드 등에서는 무시 */ }
+}
+
+function closeSheet(opts = {}) {
   const modal = $('#room-modal');
   clearTimeout(sheetFocusTimer);
-  if (!modal || modal.hidden) return;
-  modal.hidden = true;
-  document.body.style.overflow = '';
-  state.room = 'chat';
-  setPresenceRoom('chat');
-  renderPins();
+  const wasOpen = modal && !modal.hidden;
+  if (wasOpen) {
+    modal.hidden = true;
+    document.body.style.overflow = '';
+    state.room = 'chat';
+    setPresenceRoom('chat');
+    renderPins();
+  }
+  clearRoomHash();
+  if (opts.home) {
+    const rank = $('#rank-modal');
+    if (rank && !rank.hidden) closeRank();
+    document.body.style.overflow = '';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  return wasOpen;
+}
+
+/** 대표실·탕비실 등 어느 방에서든 사무실 지도(첫 화면)로 확실하게 돌아갑니다. */
+function goHome() {
+  closeSheet({ home: true });
 }
 
 function openRoom(roomId, opts = {}) {
@@ -2032,7 +2071,22 @@ function closeRank() {
 
 /* ───────────── 대표실 ───────────── */
 
+/* v13: 방 시트 안쪽 목록을 다시 그려도 스크롤이 맨 위로 튀지 않게 감쌈니다.
+   (내보내기·복구 직후 화면이 갑자기 위로 올라가 길을 잃는 일을 막습니다) */
+function keepSheetScroll(fn) {
+  const modal = $('#room-modal');
+  const body = modal ? $(`#room-modal .sheet-body`) : null;
+  const open = !!(modal && !modal.hidden && body);
+  const top = open ? body.scrollTop : 0;
+  fn();
+  if (open && body.scrollTop !== top) body.scrollTop = Math.min(top, Math.max(0, body.scrollHeight - body.clientHeight));
+}
+
 function renderCeo() {
+  keepSheetScroll(renderCeoNow);
+}
+
+function renderCeoNow() {
   const d = state.data;
   const pinned = d.messages.filter((m) => m.pinned).sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const notices = $('#ceo-notices');
@@ -2110,6 +2164,10 @@ function renderCeo() {
 /* ───────────── 탕비실 ───────────── */
 
 function renderLounge() {
+  keepSheetScroll(renderLoungeNow);
+}
+
+function renderLoungeNow() {
   const box = $('#lounge-people');
   if (!box) return;
   const me = {
@@ -3028,6 +3086,8 @@ function bindEvents() {
   $('#rank-btn').addEventListener('click', openRank);
   $('#ceo-rank-open').addEventListener('click', openRank);
   $('#rank-close').addEventListener('click', closeRank);
+  $('#rank-back').addEventListener('click', goHome);
+  $('#rank-home').addEventListener('click', goHome);
   $('#rank-modal').addEventListener('click', (e) => {
     if (e.target.id === 'rank-modal') closeRank();
   });
@@ -3050,7 +3110,10 @@ function bindEvents() {
     renderCeoRankMini();
   });
 
-  $('#sheet-close').addEventListener('click', closeSheet);
+  $('#sheet-close').addEventListener('click', () => closeSheet());
+  /* v13: 어느 방에서든 한 번에 첫 화면(사무실 지도)으로 */
+  $('#sheet-back').addEventListener('click', goHome);
+  $('#sheet-home').addEventListener('click', goHome);
   $('#room-modal').addEventListener('click', (e) => {
     if (e.target.id === 'room-modal') closeSheet();
   });
@@ -3076,6 +3139,16 @@ function bindEvents() {
     if (state.replyTo) { state.replyTo = null; renderReplyBar(); return; }
     closeSheet();
   });
+
+  /* v13: 보이는 화면 크기가 바뀌어도(키보드·툴바·회전) 시트 헤더와 복귀 버튼이 화면 안에 남습니다. */
+  syncViewport();
+  window.addEventListener('resize', syncViewport);
+  window.addEventListener('orientationchange', syncViewport);
+  const vv = window.visualViewport;
+  if (vv) {
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+  }
 
   window.addEventListener('resize', syncTopOffset);
   if ('ResizeObserver' in window) {

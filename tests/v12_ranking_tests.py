@@ -756,16 +756,18 @@ def capture_shots(browser, base, suffix):
 # ─────────────────────────── live assets ───────────────────────────
 
 def live_assets():
-    section("배포 파일 확인 (v12)")
+    section("배포 파일 확인 (v13)")
     marks = {
-        "index.html": ['styles.css?v=12', 'app.js?v=12', 'id="rank-btn"', 'id="rank-modal"',
-                       'id="rank-hero"', 'id="rank-zero"', 'id="rank-list"', 'id="ceo-rank-mini"'],
+        # 버전 쿼리(?v=13 …)는 숫자만 바뀌므로 정규식으로 확인합니다.
+        "index.html": [r"styles\.css\?v=\d+", r"app\.js\?v=\d+", 'id="rank-btn"', 'id="rank-modal"',
+                       'id="rank-hero"', 'id="rank-zero"', 'id="rank-list"', 'id="ceo-rank-mini"',
+                       'id="sheet-back"', 'id="sheet-home"'],
         "app.js": ["rankRows", "taskStatsFor", "activeStatsFor", "taskTimePatch", "startWorkClock",
                    "workTime", "renderRankHero", "fmtDur", "RANK_METRICS"],
         "config.js": ["KNOWN_MEMBERS", "IMAGE_RULES"],
         "styles.css": ["rank-hero", "rank-zero", "rank-row", "rank-pill", "rank-metrics"],
     }
-    for path in ["", "app.js?v=12", "styles.css?v=12", "config.js?v=12"]:
+    for path in ["", "app.js?v=13", "styles.css?v=13", "config.js?v=13"]:
         name = "index.html" if not path else path.split("?")[0]
         url = urllib.parse.urljoin(LIVE, path) if path else LIVE
         try:

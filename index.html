@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%90%99%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
-  <link rel="stylesheet" href="styles.css?v=12" />
+  <link rel="stylesheet" href="styles.css?v=13" />
 </head>
 <body>
 
@@ -199,12 +199,14 @@
   <div id="room-modal" class="sheet-backdrop" hidden>
     <section class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
       <header class="sheet-head">
+        <button id="sheet-back" class="sheet-back-btn" type="button"
+                aria-label="첫 화면으로 돌아가기" title="첫 화면으로 돌아가기"><span aria-hidden="true">←</span> 첫 화면</button>
         <span id="sheet-emoji" class="room-emoji">👑</span>
         <div class="room-title">
           <b id="sheet-title">대표실</b>
           <span id="sheet-desc">공지와 전체 현황</span>
         </div>
-        <button id="sheet-close" class="icon-btn" type="button" aria-label="닫기">✕</button>
+        <button id="sheet-close" class="icon-btn" type="button" aria-label="닫기" title="닫기(첫 화면)">✕</button>
       </header>
 
       <div class="sheet-body">
@@ -303,6 +305,12 @@
           </div>
         </section>
       </div>
+
+      <footer class="sheet-foot">
+        <button id="sheet-home" class="btn ghost block sheet-home" type="button">
+          <span aria-hidden="true">←</span> 첫 화면으로 돌아가기
+        </button>
+      </footer>
     </section>
   </div>
 
@@ -310,12 +318,14 @@
   <div id="rank-modal" class="sheet-backdrop rank-backdrop" hidden>
     <section class="sheet rank-sheet" role="dialog" aria-modal="true" aria-labelledby="rank-title">
       <header class="sheet-head">
+        <button id="rank-back" class="sheet-back-btn" type="button"
+                aria-label="첫 화면으로 돌아가기" title="첫 화면으로 돌아가기"><span aria-hidden="true">←</span> 첫 화면</button>
         <span class="room-emoji" aria-hidden="true">⏱️</span>
         <div class="room-title">
           <b id="rank-title">작업 시간 순위</b>
           <span id="rank-desc">누가 제일 오래 일했을까요</span>
         </div>
-        <button id="rank-close" class="icon-btn" type="button" aria-label="닫기">✕</button>
+        <button id="rank-close" class="icon-btn" type="button" aria-label="닫기" title="닫기">✕</button>
       </header>
 
       <div class="sheet-body rank-body">
@@ -337,6 +347,12 @@
           <p id="rank-note" class="muted rank-note"></p>
         </section>
       </div>
+
+      <footer class="sheet-foot">
+        <button id="rank-home" class="btn ghost block sheet-home" type="button">
+          <span aria-hidden="true">←</span> 첫 화면으로 돌아가기
+        </button>
+      </footer>
     </section>
   </div>
 
@@ -368,6 +384,6 @@
     <img id="lightbox-img" alt="첨부 사진" />
   </div>
 
-  <script type="module" src="app.js?v=12"></script>
+  <script type="module" src="app.js?v=13"></script>
 </body>
 </html>

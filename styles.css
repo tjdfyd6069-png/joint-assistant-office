@@ -702,6 +702,104 @@ select {
 .msg-actions { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; flex: 0 0 auto; }
 .msg:hover .msg-actions, .msg:focus-within .msg-actions { opacity: 1; }
 
+/* 전체 호출(@all) 메시지 — 따뜻한 테두리 + 배지 */
+.msg.all-call {
+  background: linear-gradient(135deg, #fffaf1, #fff6e6);
+  border-color: #e9bd77;
+  box-shadow: 0 0 0 1px rgba(233, 189, 119, .45), 0 6px 16px rgba(196, 148, 79, .14);
+}
+.msg.all-call:hover { border-color: #dfab55; box-shadow: 0 0 0 2px rgba(233, 189, 119, .5), 0 10px 22px rgba(196, 148, 79, .18); }
+.msg-all-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: #8a5a10;
+  background: linear-gradient(135deg, #ffe9bd, #ffdd9e);
+  border: 1px solid #edc477;
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+/* 본문 안의 @멘션 */
+.msg-text .mention, .pin-text .mention, .n-text .mention {
+  display: inline;
+  font-weight: 800;
+  color: #7f5309;
+  background: #ffe7b5;
+  border-radius: 6px;
+  padding: 0 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.msg-text .mention.all, .pin-text .mention.all, .n-text .mention.all {
+  color: #7a3600;
+  background: linear-gradient(135deg, #ffdc9e, #ffc978);
+  box-shadow: 0 0 0 1px #eebc6e inset;
+}
+.pin-item.all-call, .notice.all-call { border-color: #e9bd77; }
+
+/* 빠른 호출 칩 바 (입력창 바로 위) */
+.mention-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 10px;
+  padding: 5px 7px;
+  background: linear-gradient(135deg, #fffaef, #fdf1dc);
+  border: 1px solid #f0dfbc;
+  border-radius: 14px;
+  min-width: 0;
+}
+.mention-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  background: #ecdcc0;
+}
+.mention-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 1px 0;
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+}
+.mention-chips::-webkit-scrollbar { display: none; }
+.mention-chip {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  color: var(--ink-soft);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: -.01em;
+  transition: background .12s, color .12s, border-color .12s, transform .12s;
+}
+.mention-chip:hover { background: #fff7e8; color: var(--gold-deep); border-color: #e6cfa4; }
+.mention-chip:active { transform: translateY(1px); }
+.mention-chip.all {
+  background: linear-gradient(135deg, #ffe4ab, #ffd387);
+  border-color: #e5b45c;
+  color: #7a4f0c;
+  font-weight: 800;
+  font-size: 12px;
+  padding: 5px 11px;
+  box-shadow: 0 2px 8px rgba(196, 148, 79, .22);
+}
+.mention-chip.all:hover { background: linear-gradient(135deg, #ffdda0, #ffcb73); color: #6b4409; }
+.mention-chip:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+
 .mini-btn {
   border: none;
   background: transparent;

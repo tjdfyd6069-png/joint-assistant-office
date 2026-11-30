@@ -15,15 +15,16 @@
 <body>
   <div class="col">
     <div class="lbl">iPhone 14 · 390×844</div>
-    <div class="frame"><iframe src="./?pin=2026&v=18e6788" width="390" height="844" title="iPhone 14"></iframe></div>
+    <div class="frame"><iframe src="./?pin=2026" width="390" height="844" title="iPhone 14"></iframe></div>
   </div>
   <div class="col">
     <div class="lbl">Galaxy · 360×740</div>
-    <div class="frame"><iframe src="./?pin=2026&v=18e6788" width="360" height="740" title="Galaxy"></iframe></div>
+    <div class="frame"><iframe src="./?pin=2026" width="360" height="740" title="Galaxy"></iframe></div>
   </div>
   <div class="col">
     <div class="lbl">태블릿 · 820×700</div>
-    <div class="frame"><iframe src="./?pin=2026&v=18e6788" width="820" height="700" title="Tablet"></iframe></div>
+    <div class="frame"><iframe src="./?pin=2026" width="820" height="700" title="Tablet"></iframe></div>
   </div>
+<script>document.querySelectorAll("iframe").forEach((f,i)=>{f.src="./?pin=2026&v="+Date.now()+i;});</script>
 </body>
 </html>

@@ -188,7 +188,15 @@ class FirebaseStore {
       },
       (err) => {
         console.warn('[firebase] 수신 오류', key, err);
-        toast('데이터를 불러오지 못했어요 (권한·규칙 확인)');
+        const code = String((err && (err.code || err.message)) || '');
+        if (/permission|PERMISSION_DENIED/i.test(code)) {
+          showBanner(
+            `<span>🔒</span><span><b>Firebase 읽기 권한이 없어 데이터를 불러오지 못했어요 (PERMISSION_DENIED).</b>${RULES_HINT}</span>`,
+            true,
+          );
+        } else {
+          toast('데이터를 불러오지 못했어요 — 연결을 확인해 주세요');
+        }
         cb([]);
       },
     );
@@ -253,6 +261,17 @@ function showBanner(html, isError = false) {
   banner.innerHTML = html;
   banner.classList.toggle('err', isError);
   banner.hidden = false;
+}
+
+const RULES_HINT =
+  '<br>Firebase 콘솔 → Realtime Database → <b>규칙</b>에 README의 규칙 JSON을 붙여 넣고 <b>게시</b>해 주세요.';
+
+/** 저장 실패 사유를 사람이 읽을 수 있는 문장으로 */
+function errText(err) {
+  const code = String((err && (err.code || err.message)) || '');
+  if (/permission|PERMISSION_DENIED/i.test(code)) return 'Firebase 쓰기 권한이 없어요 — 규칙을 확인해 주세요';
+  if (/network|unavailable|timeout/i.test(code)) return '네트워크가 불안정해요. 잠시 후 다시 시도해 주세요';
+  return '저장에 실패했어요. 연결을 확인해 주세요.';
 }
 
 /* ───────────── 배지 선택 ───────────── */
@@ -614,7 +633,7 @@ async function sendMessage(text) {
     await state.store.add('messages', item);
   } catch (err) {
     console.error(err);
-    toast('전송에 실패했어요. 연결을 확인해 주세요.');
+    toast(errText(err));
     return false;
   }
   scrollChatToBottom(true);
@@ -683,8 +702,8 @@ async function addTask(title, assignee) {
   try {
     await state.store.add('tasks', item);
     return true;
-  } catch {
-    toast('추가에 실패했어요');
+  } catch (err) {
+    toast(errText(err));
     return false;
   }
 }
@@ -757,8 +776,8 @@ async function addLink(title, url, tag) {
   try {
     await state.store.add('links', item);
     return true;
-  } catch {
-    toast('추가에 실패했어요');
+  } catch (err) {
+    toast(errText(err));
     return false;
   }
 }
@@ -771,11 +790,15 @@ async function onMessageAction(e) {
   const id = btn.dataset.id;
   const msg = state.data.messages.find((m) => m.id === id);
   if (!msg) return;
-  if (btn.dataset.action === 'pin') {
-    await state.store.update('messages', id, { pinned: !msg.pinned });
-  } else if (btn.dataset.action === 'del') {
-    if (!confirm('이 메모를 삭제할까요?')) return;
-    await state.store.remove('messages', id);
+  try {
+    if (btn.dataset.action === 'pin') {
+      await state.store.update('messages', id, { pinned: !msg.pinned });
+    } else if (btn.dataset.action === 'del') {
+      if (!confirm('이 메모를 삭제할까요?')) return;
+      await state.store.remove('messages', id);
+    }
+  } catch (err) {
+    toast(errText(err));
   }
 }
 
@@ -827,11 +850,11 @@ function bindEvents() {
     if (!task) return;
     if (btn.dataset.action === 'del') {
       if (!confirm('이 할 일을 삭제할까요?')) return;
-      await state.store.remove('tasks', id);
+      try { await state.store.remove('tasks', id); } catch (err) { toast(errText(err)); }
     } else if (btn.dataset.action === 'move') {
       const idx = STATUSES.findIndex((s) => s.id === (task.status || 'todo'));
       const nextIdx = Math.min(STATUSES.length - 1, Math.max(0, idx + Number(btn.dataset.dir)));
-      await state.store.update('tasks', id, { status: STATUSES[nextIdx].id });
+      try { await state.store.update('tasks', id, { status: STATUSES[nextIdx].id }); } catch (err) { toast(errText(err)); }
     }
   });
 
@@ -855,7 +878,7 @@ function bindEvents() {
     const btn = e.target.closest('button[data-action="del"]');
     if (!btn) return;
     if (!confirm('이 링크를 삭제할까요?')) return;
-    await state.store.remove('links', btn.dataset.id);
+    try { await state.store.remove('links', btn.dataset.id); } catch (err) { toast(errText(err)); }
   });
 
   $('#me-btn').addEventListener('click', openMeDialog);

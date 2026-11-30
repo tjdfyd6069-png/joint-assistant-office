@@ -498,7 +498,9 @@ async function enterApp() {
 
   const params = new URLSearchParams(location.search);
   const wanted = params.get('room') || location.hash.replace('#', '');
-  openRoom(ROOM_MAP[wanted] ? wanted : 'ceo', { initial: true });
+  focusChat();
+  if (ROOM_MAP[wanted] && wanted !== 'chat') openSheet(wanted);
+  scrollChatToBottom(true);
 }
 
 /* ───────────── 접속자 (presence) ───────────── */
@@ -544,6 +546,7 @@ async function startPresence() {
     state.data.presence = people;
     renderPins();
     renderLounge();
+    renderCeo();
   });
 }
 
@@ -563,7 +566,8 @@ function buildPins() {
   ).join('');
   box.addEventListener('click', (e) => {
     const btn = e.target.closest('.pin');
-    if (btn) openRoom(btn.dataset.room, { fromMap: true });
+    if (!btn) return;
+    openRoom(btn.dataset.room, { fromMap: true, focusInput: btn.dataset.room === 'chat' });
   });
 }
 
@@ -575,7 +579,8 @@ function buildQuickbar() {
   ).join('');
   bar.addEventListener('click', (e) => {
     const btn = e.target.closest('.quick');
-    if (btn) openRoom(btn.dataset.room, { fromMap: true });
+    if (!btn) return;
+    openRoom(btn.dataset.room, { fromMap: true, focusInput: btn.dataset.room === 'chat' });
   });
 }
 
@@ -633,17 +638,44 @@ function renderPins() {
   $$('.quick').forEach((q) => q.classList.toggle('active', q.dataset.room === state.room));
 }
 
-/* ───────────── 방 열기 ───────────── */
+/* ───────────── 방 열기: 채팅은 상시, 나머지는 시트 ───────────── */
 
-function openRoom(roomId, opts = {}) {
+let sheetFocusTimer = null;
+
+function focusChat(opts = {}) {
+  clearTimeout(sheetFocusTimer);
+  state.room = 'chat';
+  setPresenceRoom('chat');
+  renderPins();
+  history.replaceState(null, '', `${location.pathname}${location.search}#chat`);
+  const pane = $('#chat-pane');
+  if (!pane) return;
+  if (opts.fromMap) {
+    const y = pane.getBoundingClientRect().top + window.scrollY - 70;
+    if (window.innerWidth <= 900) window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    pane.classList.remove('flash');
+    void pane.offsetWidth;
+    pane.classList.add('flash');
+    setTimeout(() => pane.classList.remove('flash'), 1200);
+  }
+  const input = $('#chat-input');
+  if (opts.focusInput) input?.focus({ preventScroll: true });
+}
+
+function setPresenceRoom(room) {
+  if (state.mode === 'firebase' && state.myPresenceRef) {
+    state.dbApi.update(state.myPresenceRef, { room, updatedAt: now() }).catch(() => {});
+  }
+}
+
+function openSheet(roomId) {
   const room = ROOM_MAP[roomId];
   if (!room) return;
   state.room = roomId;
 
-  $('#room-emoji').textContent = room.emoji;
-  $('#room-name').textContent = room.label;
-  $('#room-desc').textContent = room.desc;
-
+  $('#sheet-emoji').textContent = room.emoji;
+  $('#sheet-title').textContent = room.label;
+  $('#sheet-desc').textContent = room.desc;
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${roomId}`));
   history.replaceState(null, '', `${location.pathname}${location.search}#${roomId}`);
 
@@ -652,21 +684,32 @@ function openRoom(roomId, opts = {}) {
   renderPins();
   if (roomId === 'lounge') renderLounge();
   if (roomId === 'ceo') renderCeo();
+  setPresenceRoom(roomId);
 
-  if (state.mode === 'firebase' && state.myPresenceRef) {
-    state.dbApi.update(state.myPresenceRef, { room: roomId, updatedAt: now() }).catch(() => {});
-  }
+  const modal = $('#room-modal');
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  clearTimeout(sheetFocusTimer);
+  sheetFocusTimer = setTimeout(() => {
+    if (!modal.hidden) $('#sheet-close')?.focus();
+  }, 60);
+}
 
-  if (!opts.initial) {
-    if (roomId === 'chat') scrollChatToBottom(true);
-    if (opts.fromMap && window.innerWidth <= 900) {
-      const panels = $('.panels');
-      if (panels) {
-        const y = panels.getBoundingClientRect().top + window.scrollY - 64;
-        window.scrollTo({ top: y, behavior: 'smooth' });
-      }
-    }
-  }
+function closeSheet() {
+  const modal = $('#room-modal');
+  clearTimeout(sheetFocusTimer);
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  document.body.style.overflow = '';
+  state.room = 'chat';
+  setPresenceRoom('chat');
+  renderPins();
+}
+
+function openRoom(roomId, opts = {}) {
+  closeSheet();
+  if (roomId === 'chat') focusChat(opts);
+  else openSheet(roomId);
 }
 
 /* ───────────── 대표실 ───────────── */
@@ -870,6 +913,14 @@ function renderMessages(wasFirst = false) {
   }
 
   scrollChatToBottom(wasFirst);
+  if (document.visibilityState === 'visible') {
+    const t = now();
+    if (!state.seen.chat || t - state.seen.chat > 4000) {
+      state.seen.chat = t;
+      saveSeen();
+      renderPins();
+    }
+  }
 }
 
 async function sendMessage(text, { pinned = false } = {}) {
@@ -1194,6 +1245,23 @@ function bindEvents() {
 
   $('#online-btn').addEventListener('click', () => openRoom('lounge', { fromMap: true }));
   $('#backup-btn').addEventListener('click', downloadBackup);
+
+  $('#sheet-close').addEventListener('click', closeSheet);
+  $('#room-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'room-modal') closeSheet();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeSheet();
+  });
+
+  // 채팅창을 누르면 그 순간부터 '회의실'로 표시
+  $('#chat-pane').addEventListener('pointerdown', () => {
+    if (state.room !== 'chat') {
+      state.room = 'chat';
+      setPresenceRoom('chat');
+      renderPins();
+    }
+  });
 
   $('#lock-btn').addEventListener('click', () => {
     if (!confirm('비서실을 잠글까요? 다시 들어오려면 PIN이 필요해요.')) return;

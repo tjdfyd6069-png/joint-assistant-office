@@ -753,16 +753,29 @@ def run_local(browser):
 def run_live(browser):
     global base
     base = LIVE
-    # 배포 파일 HTTP 200 확인
+    # 배포 파일 HTTP 200 + 새 코드 포함 확인
     section("배포 파일 확인")
-    for path in ["", "app.js?v=9", "styles.css?v=9", "config.js"]:
+    marks_by_path = {
+        "index.html": ["styles.css?v=10", "app.js?v=10", 'id="lightbox"', 'id="chat-tags"', 'id="map-avatars"'],
+        "app.js": ["ALL_RESPONSE_MEMBERS", "resp-strip", "imageData", "replyTo", "renderMapAvatars", "notifyTask", "clearUnread"],
+        "config.js": ["ALL_RESPONSE_MEMBERS", "QUICK_TAGS", "IMAGE_RULES"],
+        "styles.css": ["resp-strip", "map-avatar", "chat-tags", "lightbox"],
+    }
+    for path in ["", "app.js?v=10", "styles.css?v=10", "config.js?v=10"]:
+        name = "index.html" if not path else path.split("?")[0]
         url = urllib.parse.urljoin(LIVE, path) if path else LIVE
         try:
-            with urllib.request.urlopen(url, timeout=20) as r:
-                body = r.read()
-                RES.ok(f"HTTP {r.status} {path or 'index'}", f"{len(body)} bytes")
+            req = urllib.request.Request(url, headers={"Cache-Control": "no-cache"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                status, body = r.status, r.read().decode("utf-8", "replace")
         except Exception as exc:  # noqa: BLE001
             RES.fail(f"HTTP {path}", str(exc))
+            continue
+        missing = [m for m in marks_by_path.get(name, []) if m not in body]
+        if missing:
+            RES.fail(f"HTTP {status} {path or 'index'}", f"빠진 표식: {missing}")
+        else:
+            RES.ok(f"HTTP {status} {path or 'index'}", f"{len(body)} bytes · v10 표식 확인")
 
     section("배포본: 잠금 · 기본 채팅")
     run("잠금/PIN/기본 채팅", t_lock_and_basic, browser, LIVE)

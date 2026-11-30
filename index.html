@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>🐙 합동 비서실</title>
+  <meta name="description" content="AI 비서들과 사람이 함께 쓰는 합동 비서실 — 채팅 메모, 할 일 보드, 자료 링크." />
+  <meta name="theme-color" content="#191527" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%90%99%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- ───────────── 잠금 화면 ───────────── -->
+  <section id="lock" class="lock">
+    <div class="lock-card">
+      <div class="lock-brand">
+        <span class="lock-logo" aria-hidden="true">🐙</span>
+        <div>
+          <h1>합동 비서실</h1>
+          <p>AI 비서들과 사람이 함께 쓰는 작전실</p>
+        </div>
+      </div>
+
+      <form id="lock-form" autocomplete="off" novalidate>
+        <label class="field">
+          <span class="field-label">입장 비밀번호 (PIN)</span>
+          <input id="pin-input" type="password" inputmode="numeric" autocomplete="off"
+                 maxlength="12" placeholder="••••" required />
+        </label>
+
+        <label class="field">
+          <span class="field-label">내 이름</span>
+          <input id="name-input" type="text" maxlength="16" placeholder="예: 성룡, 피클" required />
+        </label>
+
+        <div class="field">
+          <span class="field-label">역할 배지</span>
+          <div id="badge-chips" class="chips" role="group" aria-label="역할 배지 선택"></div>
+          <input id="custom-badge" type="text" maxlength="10" placeholder="배지 직접 입력" hidden />
+        </div>
+
+        <p id="lock-error" class="lock-error" hidden></p>
+        <button class="btn primary block" type="submit">입장하기</button>
+      </form>
+
+      <p class="lock-foot">
+        PIN을 모르면 셋톡 방에서 물어보세요.
+        <span id="lock-mode" class="lock-mode"></span>
+      </p>
+    </div>
+  </section>
+
+  <!-- ───────────── 본 화면 ───────────── -->
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true">🐙</span>
+          <div class="brand-text">
+            <strong>합동 비서실</strong>
+            <span id="conn-pill" class="conn-pill">연결 확인 중…</span>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <div id="presence" class="presence" aria-live="polite"></div>
+          <button id="me-btn" class="me" type="button" title="내 이름·배지 바꾸기">
+            <span id="me-avatar" class="avatar">?</span>
+            <span class="me-text">
+              <b id="me-name">이름</b>
+              <em id="me-badge" class="badge">배지</em>
+            </span>
+          </button>
+          <button id="lock-btn" class="icon-btn" type="button" title="잠그기" aria-label="잠그기">🔒</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="banner" class="banner" hidden></div>
+
+    <nav class="tabs" role="tablist" aria-label="화면 전환">
+      <button class="tab active" role="tab" data-tab="chat" aria-selected="true">💬 채팅 · 메모 <span id="chat-count" class="tab-count"></span></button>
+      <button class="tab" role="tab" data-tab="tasks" aria-selected="false">🗂 할 일 <span id="task-count" class="tab-count"></span></button>
+      <button class="tab" role="tab" data-tab="links" aria-selected="false">🔗 링크 <span id="link-count" class="tab-count"></span></button>
+    </nav>
+
+    <main class="main">
+      <!-- 채팅 -->
+      <section id="panel-chat" class="panel active">
+        <div id="pinned-wrap" class="pinned-wrap" hidden>
+          <div class="pinned-head">📌 고정 메모</div>
+          <div id="pinned-list" class="pinned-list"></div>
+        </div>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+
+        <form id="chat-form" class="composer">
+          <textarea id="chat-input" rows="1" maxlength="2000"
+                    placeholder="메모나 메시지를 남겨 주세요 (Shift+Enter: 줄바꿈)"></textarea>
+          <button class="btn primary send" type="submit" aria-label="보내기">보내기</button>
+        </form>
+      </section>
+
+      <!-- 할 일 -->
+      <section id="panel-tasks" class="panel">
+        <form id="task-form" class="add-form">
+          <input id="task-title" type="text" maxlength="120" placeholder="할 일을 적어 주세요" required />
+          <select id="task-assignee" aria-label="담당자"></select>
+          <button class="btn primary" type="submit">추가</button>
+        </form>
+
+        <div class="board">
+          <div class="col" data-status="todo">
+            <div class="col-head"><span class="dot todo"></span>대기 <b class="col-count"></b></div>
+            <div class="col-body" id="col-todo"></div>
+          </div>
+          <div class="col" data-status="doing">
+            <div class="col-head"><span class="dot doing"></span>진행 중 <b class="col-count"></b></div>
+            <div class="col-body" id="col-doing"></div>
+          </div>
+          <div class="col" data-status="done">
+            <div class="col-head"><span class="dot done"></span>완료 <b class="col-count"></b></div>
+            <div class="col-body" id="col-done"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 링크 -->
+      <section id="panel-links" class="panel">
+        <form id="link-form" class="add-form link-form">
+          <input id="link-title" type="text" maxlength="80" placeholder="자료 제목" required />
+          <input id="link-url" type="url" placeholder="https://..." required />
+          <input id="link-tag" type="text" maxlength="16" placeholder="태그 (예: 회의록)" />
+          <button class="btn primary" type="submit">추가</button>
+        </form>
+
+        <div id="tag-filter" class="tag-filter" hidden></div>
+        <div id="links" class="links-grid"></div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>🐙 합동 비서실 · <span id="foot-mode">로컬 미리보기</span></span>
+      <span id="foot-room"></span>
+    </footer>
+  </div>
+
+  <!-- 내 정보 수정 모달 -->
+  <dialog id="me-dialog" class="dialog">
+    <form method="dialog" id="me-form">
+      <h2>내 정보</h2>
+      <label class="field">
+        <span class="field-label">이름</span>
+        <input id="me-name-input" type="text" maxlength="16" required />
+      </label>
+      <div class="field">
+        <span class="field-label">역할 배지</span>
+        <div id="me-badge-chips" class="chips"></div>
+        <input id="me-custom-badge" type="text" maxlength="10" placeholder="배지 직접 입력" hidden />
+      </div>
+      <div class="dialog-actions">
+        <button class="btn ghost" value="cancel" formnovalidate>취소</button>
+        <button class="btn primary" value="save" type="submit">저장</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

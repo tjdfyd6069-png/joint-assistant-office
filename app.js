@@ -9,8 +9,6 @@ import {
 } from './config.js?v=10';   // v10: 새 내보내기(응답 칩·태그·사진 규칙)를 브라우저 캐시와 무관하게 받기
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
 
-const GEMINI_FUNCTION_URL = 'https://asia-southeast1-' + firebaseConfig.projectId + '.cloudfunctions.net/askGemini';
-
 /* ───────────── 방 정의 ───────────── */
 
 const ROOMS = [
@@ -1374,16 +1372,6 @@ function renderMessages(wasFirst = false) {
   }
 }
 
-async function requestGemini(prompt) {
-  const response = await fetch(GEMINI_FUNCTION_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || '제미나이에게 연결하지 못했어요.');
-  return String(result.answer || '').trim();
-}
 const badgeStyle = (badge) =>
   `background:color-mix(in srgb, ${colorOf(badge)} 14%, white);color:${colorOf(badge)}`;
 
@@ -1550,25 +1538,7 @@ async function sendChatMessage(text) {
     toast('메시지는 2,000자까지 보낼 수 있어요');
     return false;
   }
-
-  const saved = await sendMessage(prompt);
-  if (!saved) return false;
-  if (hasImage) return true;                // 사진을 보낼 때는 제미나이 호출을 생략합니다
-  if (state.mode !== 'firebase') {
-    toast('제미나이 답변은 Firebase 실시간 연결 후 사용할 수 있어요');
-    return true;
-  }
-
-  try {
-    const answer = await requestGemini(prompt);
-    if (!answer) throw new Error('제미나이 답변이 비어 있어요.');
-    // 답변이 오는 동안 입력창에 붙인 사진·답장은 건드리지 않습니다.
-    await sendMessage(answer, { name: '제미나이', badge: '제미나이', image: '', consume: false });
-  } catch (err) {
-    console.warn('[gemini] 요청 실패', err);
-    toast(err.message || '제미나이 연결에 실패했어요');
-  }
-  return true;
+  return sendMessage(prompt);
 }
 
 /* ───────────── 빠른 호출 칩 (@all · @이름) ───────────── */
@@ -1882,14 +1852,12 @@ function bindEvents() {
   const chatForm = $('#chat-form');
   const chatInput = $('#chat-input');
   const sendButton = chatForm.querySelector('button[type="submit"]');
-  const askButton = $('#ask-gemini-btn');
   let chatSendInProgress = false;
   chatForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (chatSendInProgress) return;
     chatSendInProgress = true;
     sendButton.disabled = true;
-    askButton.disabled = true;
     try {
       const ok = await sendChatMessage(chatInput.value);
       if (ok) {
@@ -1898,30 +1866,6 @@ function bindEvents() {
       }
     } finally {
       chatSendInProgress = false;
-      sendButton.disabled = false;
-      askButton.disabled = false;
-      chatInput.focus();
-    }
-  });
-  $('#ask-gemini-btn').addEventListener('click', async () => {
-    const prompt = chatInput.value.trim();
-    if (!prompt) {
-      toast('먼저 질문을 입력해 주세요');
-      chatInput.focus();
-      return;
-    }
-    if (chatSendInProgress) return;
-    chatSendInProgress = true;
-    askButton.disabled = true;
-    sendButton.disabled = true;
-    try {
-      const saved = await sendChatMessage(prompt);
-      if (!saved) return;
-      chatInput.value = '';
-      autoGrow(chatInput);
-    } finally {
-      chatSendInProgress = false;
-      askButton.disabled = false;
       sendButton.disabled = false;
       chatInput.focus();
     }

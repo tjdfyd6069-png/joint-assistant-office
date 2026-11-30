@@ -53,6 +53,19 @@ export const MENTION_MEMBERS = [
   { mention: '성룡',     badge: '성룡' },
 ];
 
+/* 대표실·탕비실 '멤버 관리'에서 바로 내보낼 수 있게 늘 보여 주는 AI 멤버 목록
+   name:  내보내기 대상으로 저장되는 이름 (멘션 칩·@all 응답 칩을 숨길 때도 이 이름과 비교)
+   badge: 앱에서 쓰는 배지 이름 (없으면 name) */
+export const KNOWN_MEMBERS = [
+  { name: '제미나이', badge: '제미나이' },
+  { name: '피클',     badge: '피클' },
+  { name: '부이',     badge: '부이' },
+  { name: '큐',       badge: '큐' },
+  { name: 'GPT',      badge: '챗GPT' },
+  { name: '키링',     badge: '키링' },
+  { name: '오이',     badge: '오이' },
+];
+
 /* 전체 호출로 보는 표기 (@all 은 대소문자 구분 없이) */
 export const ALL_CALL_TOKENS = ['all', '전체'];
 

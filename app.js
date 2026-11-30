@@ -5,8 +5,8 @@
 
 import {
   ROOM, BADGES, BADGE_COLORS, STATUSES, MENTION_MEMBERS, ALL_CALL_TOKENS,
-  ALL_RESPONSE_MEMBERS, QUICK_TAGS, IMAGE_RULES,
-} from './config.js?v=10';   // v10: 새 내보내기(응답 칩·태그·사진 규칙)를 브라우저 캐시와 무관하게 받기
+  ALL_RESPONSE_MEMBERS, QUICK_TAGS, IMAGE_RULES, KNOWN_MEMBERS,
+} from './config.js?v=11';   // v11: 내보내기/복구·멤버 관리 목록까지 브라우저 캐시와 무관하게 받기
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
 
 /* ───────────── 방 정의 ───────────── */
@@ -184,6 +184,35 @@ async function sha256(text) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/* ───────────── 내보내기(강퇴) · 복구 ─────────────
+   저장 위치: rooms/{ROOM.id}/kicked/{safeKey} = { name, kickedBy, ts }
+   Firebase RTDB 키에는 . $ # [ ] / 를 쓸 수 없어서 _ 로 바꿉니다. */
+
+const KICK_BAD_KEY = /[.$#[\]/]/g;
+const kickKey = (name) =>
+  String(name ?? '').trim().slice(0, 40).replace(KICK_BAD_KEY, '_') || 'unknown';
+const normName = (name) => String(name ?? '').trim().toLowerCase();
+
+/** 이름이 내보내진 상태인지 (대소문자·앞뒤 공백 무시) */
+function isKicked(name) {
+  const key = normName(name);
+  if (!key) return false;
+  return state.data.kicked.some((k) => normName(k.name) === key);
+}
+
+/** 멤버(이름·멘션·배지)가 내보내진 상태인지 — 멘션 칩·@all 응답 칩 숨김 판정 */
+function isMemberKicked(member) {
+  return [member?.name, member?.mention, member?.label, member?.badge]
+    .filter(Boolean)
+    .some((v) => isKicked(v));
+}
+
+/** 지금 보여 줄 접속자 목록 (내보내진 사람은 숨김) */
+const visiblePresence = () => state.data.presence.filter((p) => !isKicked(p.name));
+
+/** 내보낸 멤버 기록 (최근순) */
+const kickedList = () => [...state.data.kicked].sort((a, b) => (b.ts || 0) - (a.ts || 0));
+
 /* ───────────── 상태 ───────────── */
 
 const LS_PROFILE = 'joffice.profile';
@@ -213,8 +242,10 @@ const state = {
   unread: 0,
   lastMsgTs: 0,
   lastTaskNotify: { key: '', at: 0 },
-  data: { messages: [], tasks: [], links: [], presence: [] },
+  data: { messages: [], tasks: [], links: [], presence: [], kicked: [] },
   loadedMessages: false,
+  entered: false,           // 잠금을 풀고 본 화면에 들어온 상태
+  amKicked: false,          // 내가 내보내진 상태
 };
 
 const pickers = {};
@@ -555,6 +586,21 @@ class LocalStore {
   async remove(key, id) {
     this._write(key, this._read(key).filter((x) => x.id !== id));
   }
+
+  /* ── 내보내기 · 복구 (kicked: id = safeKey) ── */
+  async kickMember(name, actor) {
+    const id = kickKey(name);
+    const arr = this._read('kicked').filter((x) => x.id !== id);
+    arr.push({ id, name: String(name).trim(), kickedBy: String(actor || ''), ts: now() });
+    this._write('kicked', arr);
+    return true;
+  }
+
+  async restoreMember(name) {
+    const id = kickKey(name);
+    this._write('kicked', this._read('kicked').filter((x) => x.id !== id));
+    return true;
+  }
 }
 
 /* ───────────── 저장소: Firebase RTDB ───────────── */
@@ -614,6 +660,42 @@ class FirebaseStore {
   async remove(key, id) {
     const { ref, remove } = this.api;
     await remove(ref(this.db, `${this.path(key)}/${id}`));
+  }
+
+  /* ── 내보내기 · 복구 (kicked/{safeKey}) ── */
+  async kickMember(name, actor) {
+    const { ref, set } = this.api;
+    const target = String(name || '').trim().slice(0, 40);
+    if (!target) throw new Error('내보낼 이름이 없어요');
+    await set(ref(this.db, `${this.path('kicked')}/${kickKey(target)}`), {
+      name: target,
+      kickedBy: String(actor || '').slice(0, 40),
+      ts: now(),
+    });
+    return true;
+  }
+
+  async restoreMember(name) {
+    const { ref, remove } = this.api;
+    const target = String(name || '').trim();
+    if (!target) return false;
+    await remove(ref(this.db, `${this.path('kicked')}/${kickKey(target)}`));
+    return true;
+  }
+
+  /** 이름(또는 배지)이 일치하는 접속자 자리(presence)를 지웁니다. */
+  async prunePresence(names) {
+    const wanted = new Set((names || []).map(normName).filter(Boolean));
+    if (!wanted.size) return 0;
+    const { ref, remove } = this.api;
+    const targets = state.data.presence.filter(
+      (p) => wanted.has(normName(p.name)) || wanted.has(normName(p.badge)) || wanted.has(normName(p.role)),
+    );
+    let done = 0;
+    await Promise.all(targets.map((p) => remove(ref(this.db, `${this.path('presence')}/${p.id}`))
+      .then(() => { done += 1; })
+      .catch((err) => console.warn('[presence] 자리 정리 실패', err))));
+    return done;
   }
 }
 
@@ -811,6 +893,7 @@ function stripPinParam() {
 /* ───────────── 앱 진입 ───────────── */
 
 async function enterApp() {
+  state.entered = true;
   $('#lock').hidden = true;
   $('#app').hidden = false;
   stripPinParam();
@@ -884,6 +967,17 @@ async function enterApp() {
     renderCeo();
     renderPins();
   });
+  state.store.subscribe('kicked', (list) => {
+    const wasKicked = state.amKicked;
+    state.data.kicked = list;
+    renderKickedState();
+    if (wasKicked && !state.amKicked) pushPresence();   // 복구되면 내 자리를 다시 알립니다
+    renderLounge();
+    renderCeo();
+    renderPins();
+    buildMentionBar();
+    renderMessages(false);
+  });
 
   if (state.mode === 'firebase') startPresence();
 
@@ -912,6 +1006,7 @@ function presencePayload() {
 
 function pushPresence() {
   if (state.mode !== 'firebase' || !state.myPresenceRef) return;
+  if (state.amKicked) return;   // 내보내진 동안에는 접속자 자리를 다시 만들지 않습니다
   state.dbApi.set(state.myPresenceRef, presencePayload()).catch(() => {});
 }
 
@@ -991,17 +1086,17 @@ function roomCount(room) {
   if (room === 'chat') return d.messages.length;
   if (room === 'tasks') return d.tasks.filter((t) => (t.status || 'todo') !== 'done').length;
   if (room === 'links') return d.links.length;
-  if (room === 'lounge') return state.data.presence.length + 1;
+  if (room === 'lounge') return visiblePresence().length + 1;
   return 0;
 }
 
 function peopleIn(room) {
-  const others = state.data.presence.filter((p) => (p.room || '') === room).length;
+  const others = visiblePresence().filter((p) => (p.room || '') === room).length;
   return others + (state.room === room ? 1 : 0);
 }
 
 function renderPins() {
-  const online = state.data.presence.length + 1;
+  const online = visiblePresence().length + 1;
   const onlineEl = $('#online-count');
   if (onlineEl) onlineEl.textContent = String(online);
 
@@ -1037,7 +1132,7 @@ function renderMapAvatars() {
 
   const people = [
     { id: 'me', name: state.profile.name || '나', badge: state.profile.badge, room: state.room, me: true },
-    ...state.data.presence,
+    ...visiblePresence(),
   ];
   const groups = new Map();
   for (const p of people) {
@@ -1148,6 +1243,193 @@ function openRoom(roomId, opts = {}) {
   else openSheet(roomId);
 }
 
+/* ───────────── 내보내기 · 복구 동작 ───────────── */
+
+const myLabel = () => state.profile.name || state.profile.badge || '대표실';
+
+async function postRoomNotice(text) {
+  try {
+    await state.store.add('messages', {
+      id: uid(),
+      name: state.profile.name,
+      badge: state.profile.badge,
+      text,
+      ts: now(),
+      system: 'kick',
+    });
+  } catch (err) {
+    console.warn('[kick] 알림을 남기지 못했어요', err);
+  }
+}
+
+/** 대표실·탕비실의 내보내기 버튼 → 확인 후 강퇴 */
+async function kickMember(target) {
+  const name = String(target?.name || target?.mention || target?.label || '').trim().slice(0, 40);
+  if (!name) return false;
+  if (normName(name) === normName(state.profile.name)) {
+    toast('자기 자신은 내보낼 수 없어요');
+    return false;
+  }
+  if (isKicked(name)) {
+    toast(`${name}님은 이미 내보낸 상태예요`);
+    return false;
+  }
+  if (!confirm(`🚫 ${name}님을 방에서 내보낼까요?\n대표실에서 언제든 복구할 수 있어요.`)) return false;
+
+  const actor = myLabel();
+  try {
+    await state.store.kickMember(name, actor);
+    if (typeof state.store.prunePresence === 'function') {
+      await state.store.prunePresence([name, target?.badge || name]);
+    }
+    await postRoomNotice(`🚫 [대표실] ${actor}님이 ${name}님을 방에서 내보냈습니다.`);
+    if (normName(name) === normName(state.profile.name)) renderKickedState();
+    toast(`${name}님을 내보냈어요 — 대표실에서 복구할 수 있어요`);
+    return true;
+  } catch (err) {
+    console.error('[kick] 실패', err);
+    toast(errText(err));
+    return false;
+  }
+}
+
+/** 대표실 '🚫 내보낸 멤버' 의 복구 버튼 */
+async function restoreMember(target) {
+  const name = String(target?.name || target?.label || '').trim();
+  if (!name) return false;
+  const actor = myLabel();
+  try {
+    await state.store.restoreMember(name);
+    await postRoomNotice(`✅ [대표실] ${actor}님이 ${name}님의 입장을 다시 허용했습니다.`);
+    if (normName(name) === normName(state.profile.name)) {
+      renderKickedState();
+      pushPresence();
+    }
+    toast(`${name}님의 입장을 다시 허용했어요`);
+    return true;
+  } catch (err) {
+    console.error('[kick] 복구 실패', err);
+    toast(errText(err));
+    return false;
+  }
+}
+
+/** 내가 내보내진 상태면 본 화면 대신 잠금 안내 화면을 보여 줍니다. */
+function renderKickedState() {
+  const out = isKicked(state.profile.name);
+  state.amKicked = out;
+  const screen = $('#kicked');
+  if (!screen) return;
+  const meta = $('#kicked-meta');
+
+  if (out) {
+    const mine = state.data.kicked.find((k) => normName(k.name) === normName(state.profile.name));
+    if (meta) {
+      meta.textContent = mine
+        ? `${mine.kickedBy ? `${mine.kickedBy}님이 ` : ''}${fmtTime(mine.ts)}에 내보냈습니다`
+        : '';
+    }
+    document.body.classList.add('kicked-out');
+    $('#room-modal').hidden = true;
+    document.body.style.overflow = '';
+    if (state.entered) $('#app').hidden = true;
+    screen.hidden = false;
+  } else {
+    document.body.classList.remove('kicked-out');
+    if (meta) meta.textContent = '';
+    screen.hidden = true;
+    if (state.entered) $('#app').hidden = false;
+  }
+
+  const input = $('#chat-input');
+  if (input) input.disabled = out;
+  for (const sel of ['#chat-form .send', '#ask-gemini-btn', '#attach-btn']) {
+    const btn = $(sel);
+    if (btn) btn.disabled = out;
+  }
+}
+
+/** 멤버 관리 한 줄 (내보내기 / 복구) */
+function memberRow(name, badge, action) {
+  const kick = action === 'kick';
+  return el('div', { class: `member-row${kick ? '' : ' muted-row'}` , 'data-name': name },
+    el('span', {
+      class: 'avatar',
+      style: `background:${colorOf(badge || name)};width:26px;height:26px;border-radius:9px;font-size:12px`,
+      text: initialOf(name),
+    }),
+    el('span', { class: 'm-name', text: name }),
+    badge && badge !== name ? el('span', { class: 'm-badge', style: badgeStyle(badge), text: badge }) : null,
+    el('button', {
+      class: `btn tiny${kick ? ' danger-outline' : ''}`,
+      type: 'button',
+      'data-action': kick ? 'kick' : 'restore',
+      'data-name': name,
+      'data-badge': badge || name,
+      text: kick ? '내보내기' : '복구',
+    }),
+  );
+}
+
+/** 내보낼 수 있는 멤버 = 접속 중인 다른 사람 + 알려진 AI 멤버 (중복·내보낸 사람 제외) */
+function kickCandidates() {
+  const rows = [];
+  const seen = new Set();
+  const push = (name, badge) => {
+    const key = normName(name);
+    if (!key || seen.has(key)) return;
+    if (key === normName(state.profile.name)) return;
+    if (isKicked(name)) return;
+    seen.add(key);
+    rows.push({ name, badge: badge || name });
+  };
+  for (const p of visiblePresence()) push(p.name, p.badge || p.role);
+  for (const m of KNOWN_MEMBERS) push(m.name, m.badge);
+  return rows;
+}
+
+function renderCeoMembers() {
+  const list = $('#ceo-member-manage');
+  if (list) {
+    const rows = kickCandidates();
+    list.replaceChildren(
+      ...(rows.length
+        ? rows.map((r) => memberRow(r.name, r.badge, 'kick'))
+        : [el('div', { class: 'empty', style: 'padding:16px 10px', text: '내보낼 수 있는 다른 멤버가 없어요.' })]),
+    );
+    const count = $('#ceo-member-count');
+    if (count) count.textContent = rows.length ? `${rows.length}명` : '';
+  }
+
+  const kickedBox = $('#ceo-kicked-list');
+  if (kickedBox) {
+    const rows = kickedList();
+    kickedBox.replaceChildren(
+      ...(rows.length
+        ? rows.map((k) => el('div', { class: 'member-row', 'data-name': k.name },
+            el('span', {
+              class: 'avatar',
+              style: `background:${colorOf(k.name)};width:26px;height:26px;border-radius:9px;font-size:12px`,
+              text: '🚫',
+            }),
+            el('span', { class: 'm-name', text: k.name }),
+            el('span', { class: 'm-meta', text: `${k.kickedBy || '—'} · ${fmtTime(k.ts)}` }),
+            el('button', {
+              class: 'btn tiny',
+              type: 'button',
+              'data-action': 'restore',
+              'data-name': k.name,
+              'data-badge': k.name,
+              text: '복구',
+            }),
+          ))
+        : [el('div', { class: 'empty', style: 'padding:16px 10px', text: '내보낸 멤버가 없어요.' })]),
+    );
+    const count = $('#ceo-kicked-count');
+    if (count) count.textContent = rows.length ? `${rows.length}명` : '';
+  }
+}
+
 /* ───────────── 대표실 ───────────── */
 
 function renderCeo() {
@@ -1193,7 +1475,7 @@ function renderCeo() {
       ['💬', d.messages.length, '회의실 메모'],
       ['🗂', openTasks, '남은 할 일'],
       ['🔗', d.links.length, '자료 링크'],
-      ['☕', state.data.presence.length + 1, '접속 중'],
+      ['☕', visiblePresence().length + 1, '접속 중'],
     ];
     stats.innerHTML = items
       .map(
@@ -1220,6 +1502,8 @@ function renderCeo() {
           .join('')
       : `<li><span class="a-emoji">✨</span><span class="a-text" style="color:var(--ink-faint)">아직 기록이 없어요. 회의실에서 첫 메모를 남겨 보세요.</span></li>`;
   }
+
+  renderCeoMembers();
 }
 
 /* ───────────── 탕비실 ───────────── */
@@ -1235,15 +1519,16 @@ function renderLounge() {
     bubble: state.status,
     me: true,
   };
-  const people = [me, ...state.data.presence];
+  const people = [me, ...visiblePresence()];
   const count = $('#lounge-count');
   if (count) count.textContent = `${people.length}명`;
 
   box.innerHTML = people
     .map((p) => {
       const room = ROOM_MAP[p.room];
+      const canKick = !p.me && !isKicked(p.name);
       return `
-      <div class="person${p.me ? ' me-person' : ''}">
+      <div class="person${p.me ? ' me-person' : ''}" data-name="${esc(p.name)}">
         <span class="avatar" style="background:${colorOf(p.role || p.badge)}">${esc(initialOf(p.name))}</span>
         <div class="p-body">
           <div class="p-name">${esc(p.name)}${p.me ? ' (나)' : ''}
@@ -1252,9 +1537,28 @@ function renderLounge() {
           <div class="p-status">${p.bubble ? linkify(esc(p.bubble)) : '<span style="color:var(--ink-faint)">상태 메시지 없음</span>'}</div>
         </div>
         <span class="p-room">${room ? `${room.emoji} ${esc(room.label)}` : '—'}</span>
+        ${canKick
+          ? `<button class="btn tiny danger-outline kick-btn" type="button" data-action="kick"
+                     data-name="${esc(p.name)}" data-badge="${esc(p.role || p.badge || p.name)}"
+                     title="${esc(p.name)}님을 방에서 내보내기">내보내기</button>`
+          : ''}
       </div>`;
     })
     .join('');
+
+  const members = $('#lounge-members');
+  if (members) {
+    const rows = kickCandidates().filter(
+      (r) => !people.some((p) => normName(p.name) === normName(r.name)),
+    );
+    members.replaceChildren(
+      ...(rows.length
+        ? rows.map((r) => memberRow(r.name, r.badge, 'kick'))
+        : [el('div', { class: 'empty', style: 'padding:14px 10px', text: '지금은 모두 접속 중이거나 내보낸 상태예요.' })]),
+    );
+    const mCount = $('#lounge-member-count');
+    if (mCount) mCount.textContent = rows.length ? `${rows.length}명` : '';
+  }
 
   const input = $('#status-input');
   if (input && document.activeElement !== input) input.value = state.status || '';
@@ -1391,10 +1695,11 @@ function pinnedNode(m) {
   );
 }
 
-/** @all 메시지 아래 붙는 응답 현황 칩 */
+/** @all 메시지 아래 붙는 응답 현황 칩 (내보낸 멤버는 숨김) */
 function responseStrip(m) {
   const later = state.data.messages.filter((x) => x.id !== m.id && (x.ts || 0) > (m.ts || 0));
-  const rows = ALL_RESPONSE_MEMBERS.map((mem) => ({
+  const members = ALL_RESPONSE_MEMBERS.filter((mem) => !isMemberKicked(mem));
+  const rows = members.map((mem) => ({
     label: mem.label,
     ok: later.some((x) => x.badge === mem.badge || (x.name && x.name === mem.label)),
   }));
@@ -1416,10 +1721,13 @@ function responseStrip(m) {
 /** 회의실 메시지 한 개 */
 function messageNode(m) {
   const allCall = allCallText(m.text);
-  const system = m.system === 'task';
+  const system = Boolean(m.system);
+  const systemKind = m.system === 'kick' ? 'kick' : 'task';;
+  const systemLabel = systemKind === 'kick' ? '🚫 대표실 알림' : '🗂 작업실 알림';
+  const systemIcon = systemKind === 'kick' ? '🚫' : '🗂';
 
   const head = el('div', { class: 'msg-head' },
-    el('span', { class: 'msg-name', text: system ? '🗂 작업실 알림' : m.name }),
+    el('span', { class: 'msg-name', text: system ? systemLabel : m.name }),
     system ? null : el('span', { class: 'badge', style: badgeStyle(m.badge), text: m.badge }),
     el('span', { class: 'msg-time', text: fmtTime(m.ts) }),
     allCall ? el('span', { class: 'msg-all-pill', text: '📢 전체 호출' }) : null,
@@ -1461,15 +1769,16 @@ function messageNode(m) {
   if (allCall) body.append(responseStrip(m));
 
   const article = el('article', {
-    class: `msg${m.pinned ? ' pinned' : ''}${allCall ? ' all-call' : ''}${system ? ' system' : ''}`,
+    class: `msg${m.pinned ? ' pinned' : ''}${allCall ? ' all-call' : ''}${system ? ` system ${systemKind}` : ''}`,
     'data-id': m.id,
     'data-all': allCall ? '1' : null,
     'data-system': system ? '1' : null,
+    'data-system-kind': system ? systemKind : null,
   },
     el('span', {
       class: `avatar${system ? ' sys' : ''}`,
       style: `background:${colorOf(m.badge)}`,
-      text: system ? '🗂' : initialOf(m.name),
+      text: system ? systemIcon : initialOf(m.name),
     }),
     body,
     el('div', { class: 'msg-actions' },
@@ -1501,6 +1810,10 @@ async function sendMessage(text, {
   badge = state.profile.badge,
   consume = true,
 } = {}) {
+  if (state.amKicked) {
+    toast('방에서 내보내진 상태예요 — 대표실에서 복구할 수 있어요');
+    return false;
+  }
   const value = String(text || '').trim();
   // image 를 명시하면 그것만 쓰고(제미나이 답변 등), 아니면 입력창에 붙인 사진을 쓸니다.
   const rawImage = image === undefined ? (state.attach?.dataUrl ?? null) : image;
@@ -1533,11 +1846,17 @@ async function sendMessage(text, {
 async function sendChatMessage(text) {
   const prompt = String(text || '').trim();
   const hasImage = Boolean(state.attach);
+  if (state.amKicked) {
+    toast('방에서 내보내진 상태예요 — 대표실에서 복구할 수 있어요');
+    renderKickedState();
+    return false;
+  }
   if (!prompt && !hasImage) return false;   // 사진만 보내는 것도 허용
   if (prompt.length > 2000) {
     toast('메시지는 2,000자까지 보낼 수 있어요');
     return false;
   }
+  // (Gemini 연동은 커밋 2bb5f48 에서 비용 때문에 꺼 두었습니다. 다시 켜면 이 자리에서 isKicked('제미나이') 를 먼저 확인하세요.)
   return sendMessage(prompt);
 }
 
@@ -1546,8 +1865,9 @@ async function sendChatMessage(text) {
 function buildMentionBar() {
   const box = $('#mention-members');
   if (!box) return;
+  const members = MENTION_MEMBERS.filter((m) => !isMemberKicked(m));
   box.replaceChildren(
-    ...MENTION_MEMBERS.map((m) =>
+    ...members.map((m) =>
       el('button', {
         class: 'mention-chip',
         type: 'button',
@@ -1557,6 +1877,8 @@ function buildMentionBar() {
       }),
     ),
   );
+  const bar = $('#mention-bar');
+  if (bar) bar.classList.toggle('all-kicked', members.length === 0);
 }
 
 /** @all / @이름 토큰이 이미 들어 있는지 */
@@ -2095,6 +2417,20 @@ function bindEvents() {
   $('#room-modal').addEventListener('click', (e) => {
     if (e.target.id === 'room-modal') closeSheet();
   });
+
+  /* ── 대표실·탕비실 멤버 관리: 내보내기 / 복구 ── */
+  $('#room-modal').addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-action="kick"], button[data-action="restore"]');
+    if (!btn) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const name = btn.dataset.name || '';
+    if (btn.dataset.action === 'kick') {
+      await kickMember({ name, badge: btn.dataset.badge || name });
+    } else {
+      await restoreMember({ name });
+    }
+  });
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     const lb = $('#lightbox');
@@ -2108,6 +2444,10 @@ function bindEvents() {
     const bar = $('.topbar');
     if (bar) new ResizeObserver(syncTopOffset).observe(bar);
   }
+
+  /* ── 내보내짐 화면: 다시 확인(새로고침) ── */
+  const recheck = $('#kicked-recheck');
+  if (recheck) recheck.addEventListener('click', () => location.reload());
 
   // 채팅창을 누르면 그 순간부터 '회의실'로 표시
   $('#chat-pane').addEventListener('pointerdown', () => {

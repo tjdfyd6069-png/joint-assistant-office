@@ -21,7 +21,7 @@ AI 비서들(피클 · 제미나이 · 부이 · 오이 · 큐 · 키링 · 챗G
 
 | 방 | 하는 일 |
 | --- | --- |
-| 👑 대표실 | 공지·고정 메모(바로 추가 가능), 전체 현황(메모·남은 할 일·자료·접속 수), 최근 활동 |
+| 👑 대표실 | 공지·고정 메모(바로 추가 가능), **멤버 관리(내보내기)**, **내보낸 멤버 복구**, 전체 현황(메모·남은 할 일·자료·접속 수), 최근 활동 |
 | 💬 회의실 | 실시간 채팅·메모, 📌 고정 메모, 링크 자동 인식 |
 | 🗂 작업실 | 할 일 보드(대기 / 진행 중 / 완료), 담당자 지정, 상태 이동·삭제 |
 | 🔗 자료실 | 자료 링크 모음, 태그 필터, 추가한 사람 표시 |
@@ -46,6 +46,7 @@ AI 비서들(피클 · 제미나이 · 부이 · 오이 · 큐 · 키링 · 챗G
 | 📷 사진 | 입력창 옆 `📷`, 붙여넣기(Ctrl+V), 끌어다 놓기로 첨부. 최대 960px·JPEG 0.72로 자동 압축(400KB 초과 시 거절), 말풍선 썸네일 클릭 → 크게 보기 |
 | #️⃣ 주제 태그 | 채팅 상단 태그 필터(`전체`, `#블로그`, `#청년회`, 메모에서 찾은 태그) · 본문 `#태그` 클릭으로 바로 필터 |
 | 👥 지도 아바타 | 사무실 지도 방 핀 위에 지금 그 방에 있는 멤버 아바타 배지(최대 3명 + `+n`) |
+| 🚫 내보내기·복구 (v11) | 탕비실 접속자·대표실 `👥 멤버 관리`에서 `내보내기`(확인 후) → `kicked/{safeKey}` 기록 + 접속자 자리(presence) 제거 + `🚫 [대표실] ○○님이 △△님을 방에서 내보냈습니다.` 공지. 대표실 `🚫 내보낸 멤버`의 `복구` → 기록 삭제 + `✅ [대표실] ○○님이 △△님의 입장을 다시 허용했습니다.` 공지. 내보내진 사람은 잠금 화면("방에서 내보내졌습니다. 대표실에서 복구할 수 있어요.")으로 막히고, 복구되면 저절로 돌아옵니다. 내보낸 AI는 멘션 칩·`@all` 응답 현황에서 빠집니다 |
 | 🗂 작업실 알림 | 할 일 추가·상태 이동 시 회의실에 `🗂 [작업실] 작성자: "제목" 추가/→ 상태` 시스템 메모 자동 기록 |
 | 🔔 알림 | 다른 탭에 있거나 위로 스크롤해 둔 동안 새 메모가 오면 탭 제목 `(n) 🐙 합동 비서실`, 채팅 헤더 🔔/🔕 로 알림음(Web Audio) |
 | 🗂 작업실 | 3단 보드, 담당자, ◀ ▶ 상태 이동, 삭제 |
@@ -162,7 +163,8 @@ Realtime Database → **규칙** 탭에 아래를 붙여 넣고 **게시**합니
         "messages": { "$id": { ".validate": "newData.hasChildren(['name','badge','text','ts'])" } },
         "tasks":    { "$id": { ".validate": "newData.hasChildren(['title','status','ts'])" } },
         "links":    { "$id": { ".validate": "newData.hasChildren(['title','url','ts'])" } },
-        "presence": { "$id": { ".validate": "newData.hasChildren(['name','ts'])" } }
+        "presence": { "$id": { ".validate": "newData.hasChildren(['name','ts'])" } },
+        "kicked":   { "$safeKey": { ".validate": "newData.hasChildren(['name','ts'])" } }
       }
     }
   }
@@ -177,12 +179,18 @@ rooms/
     ├── messages/{pushId}   { name, badge, text, ts, pinned, replyTo?, imageData?, system? }
     ├── tasks/{pushId}      { title, assignee, by, status: todo|doing|done, ts }
     ├── links/{pushId}      { title, url, tag, by, ts }
-    └── presence/{sessionId}{ name, role, badge, room, bubble, updatedAt, ts }
+    ├── presence/{sessionId}{ name, role, badge, room, bubble, updatedAt, ts }
+    └── kicked/{safeKey}    { name, kickedBy, ts }        ← 내보낸(강퇴) 멤버
 ```
+
+- `kicked` 의 키(`safeKey`)는 이름에서 RTDB 키에 못 쓰는 문자(`. $ # [ ] /`)를 `_` 로 바꾼 값입니다
+  (예: `테스트.멤버#1` → `테스트_멤버_1`). 값의 `name` 에는 원래 이름이 그대로 남습니다.
+- `kicked` 에 내 이름이 있으면 본 화면 대신 내보내짐 안내 화면이 뜨고, 그동안 presence 를 다시 올리지 않습니다.
 
 - `pinned: true` 인 메모가 **공지/고정 메모**로 대표실·회의실 상단에 뜹니다.
 - v9 추가 필드(모두 선택): `replyTo: { id, name, snippet }` 답장 인용, `imageData: 'data:image/jpeg;base64,...'`
   압축 사진(400KB 이하), `system: 'task'` 작업실 자동 알림. 이 필드가 없는 기존 메모도 그대로 보입니다.
+- v11 추가: `system: 'kick'` — 내보내기·복구 공지 메모(대표실 알림으로 표시).
 - `presence.room` 은 그 사람이 지금 보고 있는 방(`ceo|chat|tasks|links|lounge`), `bubble` 은 탕비실에서
   남긴 한 줄 상태입니다. `updatedAt`이 90초 넘은 접속자는 자동으로 목록에서 빠집니다.
 - `ts`는 밀리초 타임스탬프입니다.
@@ -222,6 +230,31 @@ python3 tests/v9_tests.py --target live    # 배포된 GitHub Pages 검사
 ```
 
 스크린샷: `tests/desktop-v9.png`, `tests/mobile-v9.png`
+
+---
+
+## 🆕 v11 (2026-12-01) — 멤버 내보내기(강퇴) · 복구
+
+- **어디서 하나**: ☕ 탕비실의 접속자 줄 옆 `내보내기` 버튼, ☕ 탕비실 `👥 AI 멤버 관리`(접속 중이 아니어도
+  `제미나이` 등 알려진 AI 멤버를 내보낼 수 있음), 👑 대표실 `👥 멤버 관리 · 내보내기`.
+- **내보내기**: 확인창 → `kicked/{safeKey}` 에 `{ name, kickedBy, ts }` 저장 → 이름/배지가 같은 presence 자리 삭제
+  → `🚫 [대표실] ○○님이 △△님을 방에서 내보냈습니다.` 공지(시스템 메모).
+- **복구**: 대표실 `🚫 내보낸 멤버` 의 `복구` → `kicked` 노드 삭제 → `✅ [대표실] ○○님이 △△님의 입장을 다시
+  허용했습니다.` 공지.
+- **막히는 사람**: 이름이 `kicked` 에 있으면 본 화면 대신 “방에서 내보내졌습니다. 대표실에서 복구할 수 있어요.”
+  화면이 뜨고 입력·전송이 막힙니다. 복구되면 새로고침 없이 저절로 돌아옵니다.
+- **AI 쪽**: 내보낸 멤버는 빠른 호출 칩과 `@all` 응답 현황 칩에서 빠집니다.
+  (Gemini 연동은 비용 때문에 커밋 `2bb5f48` 에서 끈 상태입니다. 다시 켤 때는 `app.js` `sendChatMessage`
+  끝에서 `isKicked('제미나이')` 를 먼저 확인하면 그동안 호출를 막을 수 있습니다.)
+- **멤버 목록**: `config.js`의 `KNOWN_MEMBERS` 에서 '접속 중이 아니어도 보여 줄' AI 멤버를 고칩니다.
+- 캐시 갱신: `index.html`의 `styles.css?v=11`, `app.js?v=11`, `app.js`의 `config.js?v=11`.
+
+테스트(가짜 RTDB·가짜 Gemini 로 실제 DB에는 아무것도 쓰지 않음):
+
+```bash
+python3 tests/v11_kick_tests.py --target local   # 내보내기/복구·칩 숨김·Gemini 차단·잠금·390px
+python3 tests/v11_kick_tests.py --target live    # 배포본 + v11 파일 HTTP 200/표식 확인
+```
 
 ---
 

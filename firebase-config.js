@@ -13,13 +13,14 @@
    ══════════════════════════════════════════════════════════════ */
 
 export const firebaseConfig = {
-  apiKey: 'REPLACE_WITH_FIREBASE_CONFIG',
-  authDomain: 'REPLACE_WITH_FIREBASE_CONFIG',
-  databaseURL: 'REPLACE_WITH_FIREBASE_CONFIG',
-  projectId: 'REPLACE_WITH_FIREBASE_CONFIG',
-  storageBucket: 'REPLACE_WITH_FIREBASE_CONFIG',
-  messagingSenderId: 'REPLACE_WITH_FIREBASE_CONFIG',
-  appId: 'REPLACE_WITH_FIREBASE_CONFIG',
+  apiKey: 'AIzaSyC5KXdAXdcjtYSSGIJ64s0dbPQ6Vvs4izI',
+  authDomain: 'realtime-database-a84d0.firebaseapp.com',
+  databaseURL: 'https://realtime-database-a84d0-default-rtdb.firebaseio.com',
+  projectId: 'realtime-database-a84d0',
+  storageBucket: 'realtime-database-a84d0.firebasestorage.app',
+  messagingSenderId: '914880963571',
+  appId: '1:914880963571:web:809ba77519482d4a192886',
+  measurementId: 'G-PYWGZ8MBHF',
 };
 
 /** 설정이 실제 값으로 채워졌는지 판단합니다. */

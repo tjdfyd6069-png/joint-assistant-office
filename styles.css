@@ -572,7 +572,8 @@ select {
 .link-card:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(30, 22, 70, .10); border-color: #d9d2f5; }
 .link-head { display: flex; align-items: center; gap: 7px; }
 .link-fav { width: 26px; height: 26px; border-radius: 8px; background: #f3f0ff; display: grid; place-items: center; font-size: 13px; flex: 0 0 auto; }
-.link-title { font-size: 14px; font-weight: 800; letter-spacing: -.02em; line-height: 1.4; flex: 1; min-width: 0; }
+.link-title { font-size: 14px; font-weight: 800; letter-spacing: -.02em; line-height: 1.4; flex: 1; min-width: 0; color: var(--ink); text-decoration: none; }
+.link-title:hover { color: var(--violet-deep); text-decoration: underline; }
 .link-url { font-size: 11.5px; color: var(--ink-faint); word-break: break-all; line-height: 1.45; }
 .link-foot { display: flex; align-items: center; gap: 7px; margin-top: 2px; flex-wrap: wrap; }
 .link-foot .who { font-size: 10.5px; color: var(--ink-faint); font-weight: 600; }

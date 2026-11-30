@@ -256,11 +256,14 @@ function renderConnPill() {
   if (foot) foot.textContent = state.mode === 'local' ? '로컬 미리보기' : 'Firebase 실시간';
 }
 
-function showBanner(html, isError = false) {
+let bannerTimer = null;
+function showBanner(html, isError = false, autoHideMs = 0) {
   const banner = $('#banner');
   banner.innerHTML = html;
   banner.classList.toggle('err', isError);
   banner.hidden = false;
+  clearTimeout(bannerTimer);
+  if (autoHideMs) bannerTimer = setTimeout(() => { banner.hidden = true; }, autoHideMs);
 }
 
 const RULES_HINT =
@@ -428,7 +431,9 @@ async function enterApp() {
 
   if (state.mode === 'firebase') {
     showBanner(
-      `<span>🟢</span><span><b>Firebase 실시간 연결됨</b> — 방 코드 <code>${esc(ROOM.id)}</code>로 모든 기기가 함께 동기화됩니다. 규칙은 README를 확인하세요.</span>`,
+      `<span>🟢</span><span><b>실시간 동기화 중</b> — 방 코드 <code>${esc(ROOM.id)}</code> · 어디서 열어도 같은 메모·할 일·링크가 보입니다.</span>`,
+      false,
+      4500,
     );
   }
 

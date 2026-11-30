@@ -324,7 +324,7 @@ select {
 
 /* 배너 */
 .banner {
-  max-width: 1080px;
+  max-width: 1240px;
   margin: 14px auto 0;
   padding: 11px 15px;
   border-radius: 14px;
@@ -345,7 +345,7 @@ select {
 
 /* 탭 */
 .tabs {
-  max-width: 1080px;
+  max-width: 1240px;
   width: 100%;
   margin: 14px auto 0;
   padding: 0 18px;
@@ -383,6 +383,85 @@ select {
   width: 100%;
   margin: 0 auto;
   padding: 16px 18px 26px;
+}
+
+/* ───────── 오피스 맵 + 패널 2단 레이아웃 ───────── */
+
+.workspace {
+  flex: 1;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 14px 18px 26px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 452px);
+  gap: 16px;
+  align-items: start;
+}
+.panels { min-width: 0; }
+
+.office-pane {
+  position: sticky;
+  top: 74px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.office-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, #ffffff, #fbfaff);
+}
+.office-title { font-size: 12.5px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+.office-sub {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-toggle {
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  border-radius: 9px;
+  padding: 3px 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  transition: color .15s, border-color .15s;
+}
+.office-toggle:hover { color: var(--violet); border-color: var(--violet); }
+.office-canvas-wrap {
+  position: relative;
+  aspect-ratio: 1000 / 640;
+  background: #ded6c9;
+}
+#office-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.office-pane.collapsed .office-canvas-wrap { display: none; }
+
+@media (max-width: 900px) {
+  .workspace {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 12px 13px 20px;
+  }
+  .office-pane { position: static; }
+  .office-canvas-wrap { aspect-ratio: auto; height: min(42vh, 300px); }
+  .office-head { padding: 8px 10px; }
 }
 .panel { display: none; }
 .panel.active { display: block; animation: fade .22s ease both; }
@@ -595,7 +674,7 @@ select {
 /* ───────── 푸터 ───────── */
 
 .foot {
-  max-width: 1080px;
+  max-width: 1240px;
   width: 100%;
   margin: 0 auto;
   padding: 4px 20px 24px;
@@ -668,6 +747,7 @@ select {
   .tab { font-size: 11.5px; padding: 9px 4px; }
   .tab-count { display: none; }
   .main { padding: 13px 13px 20px; }
+  .workspace { padding: 11px 12px 18px; }
   .messages { gap: 8px; }
   .msg { padding: 10px 11px; border-radius: 14px; gap: 8px; }
   .msg-actions { opacity: 1; }

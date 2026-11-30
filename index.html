@@ -87,7 +87,19 @@
       <button class="tab" role="tab" data-tab="links" aria-selected="false">🔗 링크 <span id="link-count" class="tab-count"></span></button>
     </nav>
 
-    <main class="main">
+    <main class="workspace">
+      <section class="office-pane" id="office-pane">
+        <div class="office-head">
+          <span class="office-title">🗺 오피스</span>
+          <span class="office-sub" id="office-sub">클릭·터치 또는 WASD/방향키로 이동</span>
+          <button id="office-toggle" class="office-toggle" type="button" aria-expanded="true" title="지도 접기">접기</button>
+        </div>
+        <div class="office-canvas-wrap">
+          <canvas id="office-canvas" aria-label="합동 비서실 2D 오피스 맵: 회의실·작업실·자료실·라운지"></canvas>
+        </div>
+      </section>
+
+      <div class="panels">
       <!-- 채팅 -->
       <section id="panel-chat" class="panel active">
         <div id="pinned-wrap" class="pinned-wrap" hidden>
@@ -140,6 +152,7 @@
         <div id="tag-filter" class="tag-filter" hidden></div>
         <div id="links" class="links-grid"></div>
       </section>
+      </div>
     </main>
 
     <footer class="foot">

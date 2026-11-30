@@ -5,6 +5,7 @@
 
 import { ROOM, BADGES, BADGE_COLORS, STATUSES } from './config.js';
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
+import { createOffice, ZONE_TAB, DESK_SEATS } from './office.js';
 
 /* ───────────── 유틸 ───────────── */
 
@@ -84,7 +85,11 @@ const state = {
   store: null,
   db: null,
   dbApi: null,
+  office: null,
   myPresenceRef: null,
+  presenceId: null,
+  bubble: '',
+  lastPresenceAt: 0,
   mode: 'local',
   connected: null,
   tab: 'chat',
@@ -445,6 +450,7 @@ async function enterApp() {
     state.loadedMessages = true;
     state.data.messages = list;
     renderMessages(first);
+    refreshBubble();
   });
   state.store.subscribe('tasks', (list) => {
     state.data.tasks = list;
@@ -456,6 +462,7 @@ async function enterApp() {
   });
 
   if (state.mode === 'firebase') startPresence();
+  setupOffice();
 
   const params = new URLSearchParams(location.search);
   const wanted = params.get('tab') || location.hash.replace('#', '');
@@ -464,27 +471,63 @@ async function enterApp() {
   setTimeout(() => scrollChatToBottom(true), 250);
 }
 
-/* ───────────── 접속자 (Firebase) ───────────── */
+/* ───────────── 오피스 맵 ↔ 접속자 동기화 ───────────── */
+
+const PRESENCE_TTL = 90_000; // 90초 지나면 비활성으로 보고 맵에서 뺀다
+const TAB_ZONE = { chat: 'meeting', tasks: 'tasks', links: 'links' };
+
+function tabToZone(tab) {
+  return TAB_ZONE[tab] || null;
+}
+
+function presencePayload() {
+  const pos = state.office?.getSelf?.() || { x: 500, y: 596 };
+  return {
+    name: state.profile.name,
+    role: state.profile.badge,
+    badge: state.profile.badge, // 이전 버전 호환
+    x: Math.round(pos.x),
+    y: Math.round(pos.y),
+    bubble: state.bubble || '',
+    updatedAt: now(),
+    ts: now(), // 이전 버전 호환
+  };
+}
+
+function pushPresence() {
+  if (state.mode !== 'firebase' || !state.myPresenceRef) return;
+  state.dbApi.set(state.myPresenceRef, presencePayload()).catch(() => {});
+}
+
+function pushPresenceMove(x, y) {
+  if (state.mode !== 'firebase' || !state.myPresenceRef) return;
+  const t = now();
+  if (t - state.lastPresenceAt < 300) return;
+  state.lastPresenceAt = t;
+  state.dbApi.update(state.myPresenceRef, { x, y, updatedAt: t }).catch(() => {});
+}
 
 async function startPresence() {
   if (state.mode !== 'firebase' || !state.dbApi) return;
   const { ref, set, onValue, onDisconnect, remove } = state.dbApi;
-  const id = uid();
+  const id = (state.presenceId = uid());
   const myRef = ref(state.db, `rooms/${ROOM.id}/presence/${id}`);
   state.myPresenceRef = myRef;
 
-  const write = () =>
-    set(myRef, { name: state.profile.name, badge: state.profile.badge, ts: now() }).catch(() => {});
-  await write();
+  await set(myRef, presencePayload()).catch(() => {});
   onDisconnect(myRef).remove().catch(() => {});
-  setInterval(write, 45_000);
+  setInterval(pushPresence, 30_000);
   window.addEventListener('pagehide', () => { remove(myRef).catch(() => {}); });
 
   onValue(ref(state.db, `rooms/${ROOM.id}/presence`), (snap) => {
     const val = snap.val() || {};
-    const cutoff = now() - 5 * 60 * 1000;
-    state.data.presence = Object.values(val).filter((p) => p && (p.ts || 0) > cutoff);
+    const cutoff = now() - PRESENCE_TTL;
+    const people = Object.entries(val)
+      .filter(([pid, p]) => p && pid !== id && (p.updatedAt || p.ts || 0) > cutoff)
+      .map(([pid, p]) => ({ id: pid, ...p }));
+    state.data.presence = people;
     renderPresence();
+    state.office?.setPlayers(people);
   });
 }
 
@@ -539,16 +582,84 @@ function applyMeDialog() {
   saveProfile();
   renderMe();
   renderTaskAssignees();
-  if (state.myPresenceRef && state.dbApi) {
-    state.dbApi.set(state.myPresenceRef, { ...state.profile, ts: now() }).catch(() => {});
-  }
+  state.office?.setSelf({ name, role: state.profile.badge });
+  refreshBubble();
+  pushPresence();
   renderMessages(false);
   toast('내 정보를 저장했어요');
 }
 
+/* ───────────── 오피스 맵 ───────────── */
+
+const ZONE_NAME = { chat: '회의실', tasks: '작업실', links: '자료실' };
+
+function setupOffice() {
+  const canvas = $('#office-canvas');
+  if (!canvas || state.office) return;
+
+  state.office = createOffice({
+    canvas,
+    onMove: (x, y) => pushPresenceMove(x, y),
+    onZoneEnter: (zoneId) => {
+      const tab = ZONE_TAB[zoneId];
+      if (tab && tab !== state.tab) switchTab(tab, { fromMap: true });
+    },
+    onZoneClick: (zoneId) => {
+      const tab = ZONE_TAB[zoneId];
+      if (tab) switchTab(tab, { fromMap: true });
+    },
+  });
+
+  // 내 자리(역할 책상)에서 시작
+  const seat =
+    DESK_SEATS.find((s) => s.name === state.profile.name) ||
+    DESK_SEATS.find((s) => s.role === state.profile.badge);
+  if (seat) state.office.teleport(seat.x, seat.y);
+
+  state.office.setSelf({ name: state.profile.name, role: state.profile.badge });
+  state.office.setActiveZone(tabToZone(state.tab));
+  state.office.setPlayers(state.data.presence);
+  refreshBubble();
+  pushPresence();
+
+  // 지도 접기/펼치기 (모바일에서 특히 유용)
+  const pane = $('#office-pane');
+  const btn = $('#office-toggle');
+  if (!pane || !btn) return;
+  if (localStorage.getItem('joffice.officeCollapsed') === '1') pane.classList.add('collapsed');
+  const syncBtn = () => {
+    const collapsed = pane.classList.contains('collapsed');
+    btn.textContent = collapsed ? '펼치기' : '접기';
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.title = collapsed ? '지도 펼치기' : '지도 접기';
+  };
+  syncBtn();
+  btn.addEventListener('click', () => {
+    pane.classList.toggle('collapsed');
+    const collapsed = pane.classList.contains('collapsed');
+    localStorage.setItem('joffice.officeCollapsed', collapsed ? '1' : '0');
+    syncBtn();
+    state.office?.refresh();
+  });
+}
+
+/* 내 말풍선: 마지막 내 메모, 없으면 지금 있는 존 */
+function refreshBubble() {
+  const mine = [...state.data.messages]
+    .filter((m) => m.name === state.profile.name)
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+  const text = String(mine ? mine.text : `${ZONE_NAME[state.tab] || '오피스'}에서 작업 중`).slice(0, 60);
+  if (text === state.bubble) return;
+  state.bubble = text;
+  state.office?.setBubble(text);
+  if (state.mode === 'firebase' && state.myPresenceRef) {
+    state.dbApi.update(state.myPresenceRef, { bubble: text, updatedAt: now() }).catch(() => {});
+  }
+}
+
 /* ───────────── 탭 ───────────── */
 
-function switchTab(tab) {
+function switchTab(tab, opts = {}) {
   state.tab = tab;
   $$('.tab').forEach((t) => {
     const on = t.dataset.tab === tab;
@@ -557,7 +668,16 @@ function switchTab(tab) {
   });
   $$('.panel').forEach((p) => p.classList.toggle('active', p.id === `panel-${tab}`));
   history.replaceState(null, '', `${location.pathname}${location.search}#${tab}`);
+  state.office?.setActiveZone(tabToZone(tab));
   if (tab === 'chat') scrollChatToBottom(true);
+  refreshBubble();
+  if (opts.fromMap && window.innerWidth <= 900) {
+    const panels = $('.panels');
+    if (panels) {
+      const y = panels.getBoundingClientRect().top + window.scrollY - 62;
+      window.scrollTo({ top: y, behavior: 'smooth' });
+    }
+  }
 }
 
 function scrollChatToBottom(force = false) {

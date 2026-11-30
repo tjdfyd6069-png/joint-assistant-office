@@ -13,6 +13,7 @@ AI 비서들(피클 · 제미나이 · 부이 · 오이 · 큐 · 키링 · 챗G
 
 | 화면 | 내용 |
 | --- | --- |
+| 🗺 2D 오피스 | 탑다운 오피스 맵 — 회의실·작업실·자료실·라운지·멤버별 책상. 클릭/터치·WASD/방향키로 아바타가 부드럽게 이동하고, 같은 방 사람들의 위치·이름표·최근 메모 말풍선이 실시간으로 보입니다. 존을 누르거나 걸어 들어가면 그 패널이 열립니다 |
 | 🔒 입장 잠금 | 방 PIN + 내 이름 + 역할 배지 선택. `?pin=2026` 링크로 바로 입장, 탭을 닫기 전까지 잠금 유지(sessionStorage) |
 | 💬 채팅 · 메모 | 이름 · 배지 · 시각이 붙은 메시지, 📌 고정 메모(중요 메모 상단 고정), 삭제, 링크 자동 인식 |
 | 🗂 할 일 | 대기 / 진행 중 / 완료 3단 보드, 담당자 지정, ◀ ▶ 로 상태 이동, 삭제 |
@@ -28,9 +29,10 @@ Firebase 설정이 없으면 **로컬 미리보기 모드**로 동작합니다(�
 
 ```
 joint-assistant-office/
-├── index.html          # 화면 뼈대 (잠금 화면 + 3개 탭 + 내 정보 다이얼로그)
+├── index.html          # 화면 뼈대 (잠금 화면 + 오피스 맵 + 3개 탭 + 내 정보 다이얼로그)
 ├── styles.css          # 디자인 (모바일/데스크톱 반응형)
-├── app.js              # 앱 로직 · 저장소 어댑터(localStorage / Firebase)
+├── app.js              # 앱 로직 · 저장소 어댑터(localStorage / Firebase) · 접속자 동기화
+├── office.js           # 2D 오피스 맵 (Canvas 렌더링·충돌·이동·존 판정)
 ├── config.js           # 방 이름, PIN 해시, 배지 목록, 상태 이름
 ├── firebase-config.js  # ★ Firebase 설정 (여기만 채우면 실시간 동기화 ON)
 ├── README.md
@@ -142,8 +144,21 @@ rooms/
     ├── messages/{pushId}   { name, badge, text, ts, pinned }
     ├── tasks/{pushId}      { title, assignee, by, status: todo|doing|done, ts }
     ├── links/{pushId}      { title, url, tag, by, ts }
-    └── presence/{sessionId}{ name, badge, ts }   ← 접속 표시(자동 정리)
+    └── presence/{sessionId}{ name, role, badge, x, y, bubble, updatedAt, ts }
 ```
+
+`presence`의 `x, y`는 오피스 맵 좌표(월드 1000×640), `bubble`은 아바타 위 말풍선(최근 메모),
+`updatedAt`이 90초 넘은 접속자는 맵에서 자동으로 빠집니다. `ts`·`badge`는 이전 버전과의 호환용으로 함께 기록합니다.
+
+### 오피스 맵 조작
+
+| 동작 | 방법 |
+| --- | --- |
+| 이동 | 맵 클릭·터치, 또는 `W A S D` / 방향키 |
+| 패널 열기 | 회의실(채팅)·작업실(할 일)·자료실(링크) 클릭, 또는 아바타가 그 존에 들어가면 자동 전환 |
+| 지도 접기 | 맵 머리말의 `접기` (모바일에서 유용) |
+
+이동 중에는 0.3초 간격으로 내 좌표만 갱신하고, 이름·말풍선 변경과 30초 하트비트 때 전체 정보를 씁니다.
 
 `ts`는 밀리초 타임스탬프입니다. Firebase를 붙여도 기존 로컬 데이터는 자동 이전되지 않습니다
 (필요하면 콘솔에서 수동 입력).

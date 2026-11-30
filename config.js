@@ -56,6 +56,30 @@ export const MENTION_MEMBERS = [
 /* 전체 호출로 보는 표기 (@all 은 대소문자 구분 없이) */
 export const ALL_CALL_TOKENS = ['all', '전체'];
 
+/* 전체 호출(@all) 메시지 아래 '응답 현황' 칩에 표시할 AI 멤버
+   badge: 메시지를 남길 때 쓰는 배지 이름 (응답 여부 판정 기준)
+   label: 화면에 보이는 짧은 이름 */
+export const ALL_RESPONSE_MEMBERS = [
+  { label: '피클',     badge: '피클' },
+  { label: '제미나이', badge: '제미나이' },
+  { label: '부이',     badge: '부이' },
+  { label: '큐',       badge: '큐' },
+  { label: 'GPT',      badge: '챗GPT' },
+  { label: '키링',     badge: '키링' },
+  { label: '오이',     badge: '오이' },
+];
+
+/* 회의실 상단 태그 필터에 늘 보여 줄 기본 태그 (# 붙여서 표시) */
+export const QUICK_TAGS = ['블로그', '청년회'];
+
+/* 사진 첨부 규칙 — 브라우저에서 압축한 뒤 Data URL 로 저장 */
+export const IMAGE_RULES = {
+  maxSide: 960,                                  // 가로·세로 최대 길이(px)
+  quality: 0.72,                                 // JPEG 품질
+  maxBytes: 400 * 1024,                          // 압축 후 허용 최대 크기
+  validPrefix: /^data:image\/(jpeg|png|webp|gif);base64,/, // <img src> 로 쓰기 전 검사
+};
+
 export const STATUSES = [
   { id: 'todo',  label: '대기' },
   { id: 'doing', label: '진행 중' },

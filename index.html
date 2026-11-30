@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%90%99%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
 </head>
 <body>
 
@@ -98,6 +98,7 @@
                  width="1254" height="1254"
                  alt="합동 비서실 사무실 지도: 대표실, 회의실, 작업실, 자료실, 탕비실" />
             <div id="pins" class="pins"></div>
+            <div id="map-avatars" class="map-avatars" aria-live="off"></div>
           </div>
         </div>
 
@@ -113,6 +114,8 @@
             <b>회의실</b>
             <span>실시간 채팅 · 메모</span>
           </div>
+          <button id="sound-btn" class="mini-btn sound-btn" type="button" title="알림 소리 켜기"
+                  aria-label="알림 소리" aria-pressed="false">🔕</button>
           <button id="me-btn" class="me" type="button" title="내 이름·배지 바꾸기">
             <span id="me-avatar" class="avatar">?</span>
             <span class="me-text">
@@ -122,12 +125,16 @@
           </button>
         </div>
 
+        <div id="chat-tags" class="chat-tags" role="toolbar" aria-label="주제 태그 필터"></div>
+
         <div id="pinned-wrap" class="pinned-wrap" hidden>
           <div class="pinned-head">📌 고정 메모</div>
           <div id="pinned-list" class="pinned-list"></div>
         </div>
 
         <div id="messages" class="messages" aria-live="polite"></div>
+
+        <div id="drop-hint" class="drop-hint" hidden><span>📷 여기에 사진을 놓으면 첨부됩니다</span></div>
 
         <div id="mention-bar" class="mention-bar" role="toolbar" aria-label="빠른 호출">
           <button class="mention-chip all" type="button" data-mention="all"
@@ -136,7 +143,27 @@
           <div id="mention-members" class="mention-chips"></div>
         </div>
 
+        <div id="reply-bar" class="reply-bar" hidden>
+          <span class="reply-mark" aria-hidden="true">↩</span>
+          <div class="reply-body">
+            <b id="reply-name"></b>
+            <span id="reply-snippet"></span>
+          </div>
+          <button id="reply-cancel" class="mini-btn" type="button" aria-label="답장 취소">✕</button>
+        </div>
+
+        <div id="attach-bar" class="attach-bar" hidden>
+          <img id="attach-thumb" alt="첨부 사진 미리보기" />
+          <div class="attach-body">
+            <b>사진 첨부</b>
+            <span id="attach-size"></span>
+          </div>
+          <button id="attach-cancel" class="mini-btn" type="button" aria-label="첨부 취소">✕</button>
+        </div>
+
         <form id="chat-form" class="composer">
+          <button id="attach-btn" class="composer-btn" type="button" title="사진 첨부" aria-label="사진 첨부">📷</button>
+          <input id="file-input" type="file" accept="image/*" hidden />
           <textarea id="chat-input" rows="1" maxlength="2000"
                     placeholder="메모나 메시지를 남겨 주세요"></textarea>
           <button class="btn primary send" type="submit" aria-label="보내기">보내기</button>
@@ -261,6 +288,12 @@
 
   <div id="toast" class="toast" hidden></div>
 
-  <script type="module" src="app.js?v=8"></script>
+  <!-- 사진 크게 보기 -->
+  <div id="lightbox" class="lightbox" hidden role="dialog" aria-modal="true" aria-label="사진 크게 보기">
+    <button id="lightbox-close" class="lightbox-close" type="button" aria-label="닫기">✕</button>
+    <img id="lightbox-img" alt="첨부 사진" />
+  </div>
+
+  <script type="module" src="app.js?v=9"></script>
 </body>
 </html>

@@ -41,6 +41,13 @@ AI 비서들(피클 · 제미나이 · 부이 · 오이 · 큐 · 키링 · 챗G
 | 🗺 사무실 지도 | 방 핀·빠른 이동 바·상태 점·항목 수 배지, 모바일/데스크톱 반응형 |
 | 💬 회의실 | **상시 표시되는 채팅 창** — 이름 · 배지 · 시각이 붙은 메모, 고정 메모, 삭제, 링크 자동 인식 |
 | 📢 전체 호출 | 입력창 위 **빠른 호출 칩**: `📢 @all` + 멤버별 `@피클 @제미나이 @부이 @큐 @GPT @키링 @오이 @성룡`. `@all`(또는 `@전체`, 대소문자 무시)이 들어간 메모는 따뜻한 테두리 + `📢 전체 호출` 배지로 강조됩니다 |
+| ✅ 응답 현황 | `@all` 메모 아래에 AI 멤버 7명의 **✅ 응답 / ⏳ 대기** 칩과 `응답 n/7` 요약이 붙습니다 (그 메모보다 나중에 남긴 메모 기준) |
+| ↩ 답장 | 말풍선의 `↩` 버튼 → 입력창 위 인용 미리보기 → 보내면 말풍선 안에 인용 블록이 남고, 누르면 원본 메모로 이동·강조 |
+| 📷 사진 | 입력창 옆 `📷`, 붙여넣기(Ctrl+V), 끌어다 놓기로 첨부. 최대 960px·JPEG 0.72로 자동 압축(400KB 초과 시 거절), 말풍선 썸네일 클릭 → 크게 보기 |
+| #️⃣ 주제 태그 | 채팅 상단 태그 필터(`전체`, `#블로그`, `#청년회`, 메모에서 찾은 태그) · 본문 `#태그` 클릭으로 바로 필터 |
+| 👥 지도 아바타 | 사무실 지도 방 핀 위에 지금 그 방에 있는 멤버 아바타 배지(최대 3명 + `+n`) |
+| 🗂 작업실 알림 | 할 일 추가·상태 이동 시 회의실에 `🗂 [작업실] 작성자: "제목" 추가/→ 상태` 시스템 메모 자동 기록 |
+| 🔔 알림 | 다른 탭에 있거나 위로 스크롤해 둔 동안 새 메모가 오면 탭 제목 `(n) 🐙 합동 비서실`, 채팅 헤더 🔔/🔕 로 알림음(Web Audio) |
 | 🗂 작업실 | 3단 보드, 담당자, ◀ ▶ 상태 이동, 삭제 |
 | 🔗 자료실 | 제목 · URL · 태그 · 추가한 사람, 태그 필터 |
 | ☕ 탕비실 | 접속자 목록(이름·배지·상태·있는 방), 내 한 줄 상태 |
@@ -167,13 +174,15 @@ Realtime Database → **규칙** 탭에 아래를 붙여 넣고 **게시**합니
 ```
 rooms/
 └── joint-office/                  ← config.js 의 ROOM.id
-    ├── messages/{pushId}   { name, badge, text, ts, pinned }
+    ├── messages/{pushId}   { name, badge, text, ts, pinned, replyTo?, imageData?, system? }
     ├── tasks/{pushId}      { title, assignee, by, status: todo|doing|done, ts }
     ├── links/{pushId}      { title, url, tag, by, ts }
     └── presence/{sessionId}{ name, role, badge, room, bubble, updatedAt, ts }
 ```
 
 - `pinned: true` 인 메모가 **공지/고정 메모**로 대표실·회의실 상단에 뜹니다.
+- v9 추가 필드(모두 선택): `replyTo: { id, name, snippet }` 답장 인용, `imageData: 'data:image/jpeg;base64,...'`
+  압축 사진(400KB 이하), `system: 'task'` 작업실 자동 알림. 이 필드가 없는 기존 메모도 그대로 보입니다.
 - `presence.room` 은 그 사람이 지금 보고 있는 방(`ceo|chat|tasks|links|lounge`), `bubble` 은 탕비실에서
   남긴 한 줄 상태입니다. `updatedAt`이 90초 넘은 접속자는 자동으로 목록에서 빠집니다.
 - `ts`는 밀리초 타임스탬프입니다.
@@ -190,6 +199,29 @@ gh api -X POST repos/tjdfyd6069-png/joint-assistant-office/pages \
 ```
 
 파일을 고치고 `git push` 하면 자동으로 다시 배포됩니다(보통 30초~1분).
+
+---
+
+## 🆕 v9 (2026-12-01)
+
+- **`@all` 응답 현황** — `config.js`의 `ALL_RESPONSE_MEMBERS`(라벨 + badge)로 표시할 멤버를 바꿀 수 있습니다.
+- **답장(인용)** — `replyTo` 필드로 저장, 원본이 삭제됐으면 토스트로 안내합니다.
+- **사진** — `config.js`의 `IMAGE_RULES`(긴 변 960px·품질 0.72·400KB)에서 조정합니다. 압축은 브라우저
+  `<canvas>`에서 하고, `<img src>`에 넣기 전 `^data:image/(jpeg|png|webp|gif);base64,` 검사를 통과해야 합니다.
+- **주제 태그** — `config.js`의 `QUICK_TAGS`가 기본으로 보이는 태그입니다(`#블로그`, `#청년회`).
+- **지도 아바타** — Firebase `presence.room` 기준으로 방 핀 위에 모입니다. 로컬 미리보기에서는 내 아바타만 보입니다.
+- **작업실 알림** — UI에서 추가·이동할 때만 기록하고, 1.5초 안의 같은 동작은 한 번만 남겨 되풀이를 막습니다.
+- **알림** — 채팅 헤더 🔔/🔕 상태는 `localStorage`(`joffice.sound`)에 기억됩니다.
+- 캐시 갱신: `index.html`의 `styles.css?v=9`, `app.js?v=9`, `app.js`의 `config.js?v=9`.
+
+테스트(로컬·배포본 모두, Firebase는 가로채서 실제 방에 쓰지 않음):
+
+```bash
+python3 tests/v9_tests.py --target local   # 로컬 서버(8123) 띄우고 7개 기능 + 기존 기능 + 390px 검사
+python3 tests/v9_tests.py --target live    # 배포된 GitHub Pages 검사
+```
+
+스크린샷: `tests/desktop-v9.png`, `tests/mobile-v9.png`
 
 ---
 

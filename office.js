@@ -685,6 +685,7 @@ export function createOffice({ canvas, onMove, onZoneEnter, onZoneClick }) {
   function draw(t) {
     if (!ctx) return;
     const { w, h, dpr, scale, ox, oy } = size;
+    const bubbleRects = [];
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     ctx.fillStyle = '#ded6c9';
@@ -729,11 +730,11 @@ export function createOffice({ canvas, onMove, onZoneEnter, onZoneClick }) {
       }
     }
 
-    for (const p of remotes.values()) drawAvatar(ctx, px(p.x), py(p.y), p, false, w, t);
-    drawAvatar(ctx, px(self.x), py(self.y), { ...selfMeta }, true, w, t);
+    for (const p of remotes.values()) drawAvatar(ctx, px(p.x), py(p.y), p, false, w, t, bubbleRects);
+    drawAvatar(ctx, px(self.x), py(self.y), { ...selfMeta }, true, w, t, bubbleRects);
   }
 
-  function drawAvatar(c, x, y, p, isSelf, w, t) {
+  function drawAvatar(c, x, y, p, isSelf, w, t, bubbleRects = []) {
     const r = Math.max(10, Math.min(15, w / 46));
     const color = roleColor(p.role || p.badge);
     const bob = isSelf && !self.moving ? Math.sin(t / 520) * 1.2 : 0;
@@ -788,6 +789,12 @@ export function createOffice({ canvas, onMove, onZoneEnter, onZoneClick }) {
       const bh = bfs + 14;
       const bx = clamp(x - bw / 2, 4, Math.max(4, w - bw - 4));
       const by = y + bob - r - bh - 8;
+      // 이미 그린 말풍선과 겹치면 생략 (사람이 몰릴 때 정신없지 않게)
+      const overlaps = bubbleRects.some(
+        (q) => bx < q.x + q.w + 4 && bx + bw + 4 > q.x && by < q.y + q.h + 4 && by + bh + 4 > q.y,
+      );
+      if (overlaps) return;
+      bubbleRects.push({ x: bx, y: by, w: bw, h: bh });
       c.save();
       c.shadowColor = 'rgba(40,28,70,.18)';
       c.shadowBlur = 8;
@@ -874,8 +881,12 @@ export function createOffice({ canvas, onMove, onZoneEnter, onZoneClick }) {
         seen.add(p.id);
         const prev = remotes.get(p.id);
         const desk = DESK_SEATS.find((s) => s.name === p.name) || DESK_SEATS[0];
-        const tx = Number.isFinite(p.x) ? p.x : desk.x;
-        const ty = Number.isFinite(p.y) ? p.y : desk.y;
+        let h = 0;
+        for (const ch of String(p.id)) h = (h * 31 + ch.codePointAt(0)) % 997;
+        const scatX = desk.x + ((h % 3) - 1) * 16;
+        const scatY = desk.y + ((Math.floor(h / 3) % 2) * 12 - 6);
+        const tx = Number.isFinite(p.x) ? p.x : scatX;
+        const ty = Number.isFinite(p.y) ? p.y : scatY;
         if (!prev) {
           remotes.set(p.id, {
             id: p.id,

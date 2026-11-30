@@ -18,6 +18,7 @@ import sys
 import threading
 import time
 import traceback
+import re
 import urllib.parse
 import urllib.request
 import zlib
@@ -756,12 +757,13 @@ def run_live(browser):
     # 배포 파일 HTTP 200 + 새 코드 포함 확인
     section("배포 파일 확인")
     marks_by_path = {
-        "index.html": ["styles.css?v=11", "app.js?v=11", 'id="lightbox"', 'id="chat-tags"', 'id="map-avatars"', 'id="kicked"'],
+        # 버전 쿼리(?v=12 …)는 숫자만 바뀌므로 정규식으로 확인합니다.
+        "index.html": [r"styles\.css\?v=\d+", r"app\.js\?v=\d+", 'id="lightbox"', 'id="chat-tags"', 'id="map-avatars"', 'id="kicked"'],
         "app.js": ["ALL_RESPONSE_MEMBERS", "resp-strip", "imageData", "replyTo", "renderMapAvatars", "notifyTask", "clearUnread", "kickMember"],
         "config.js": ["ALL_RESPONSE_MEMBERS", "QUICK_TAGS", "IMAGE_RULES", "KNOWN_MEMBERS"],
         "styles.css": ["resp-strip", "map-avatar", "chat-tags", "lightbox", "member-row"],
     }
-    for path in ["", "app.js?v=11", "styles.css?v=11", "config.js?v=11"]:
+    for path in ["", "app.js", "styles.css", "config.js"]:
         name = "index.html" if not path else path.split("?")[0]
         url = urllib.parse.urljoin(LIVE, path) if path else LIVE
         try:
@@ -771,11 +773,11 @@ def run_live(browser):
         except Exception as exc:  # noqa: BLE001
             RES.fail(f"HTTP {path}", str(exc))
             continue
-        missing = [m for m in marks_by_path.get(name, []) if m not in body]
+        missing = [m for m in marks_by_path.get(name, []) if not re.search(m, body)]
         if missing:
             RES.fail(f"HTTP {status} {path or 'index'}", f"빠진 표식: {missing}")
         else:
-            RES.ok(f"HTTP {status} {path or 'index'}", f"{len(body)} bytes · v11 표식 확인")
+            RES.ok(f"HTTP {status} {path or 'index'}", f"{len(body)} bytes · 표식 확인")
 
     section("배포본: 잠금 · 기본 채팅")
     run("잠금/PIN/기본 채팅", t_lock_and_basic, browser, LIVE)

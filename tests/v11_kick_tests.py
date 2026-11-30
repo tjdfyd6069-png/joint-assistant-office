@@ -24,6 +24,7 @@ import os
 import sys
 import threading
 import traceback
+import re
 import urllib.parse
 import urllib.request
 
@@ -707,12 +708,13 @@ def live_assets():
     """배포 파일 HTTP 200 + v11 표식 확인"""
     section("배포 파일 확인")
     marks = {
-        "index.html": ["styles.css?v=11", "app.js?v=11", 'id="kicked"', 'id="ceo-member-manage"', 'id="ceo-kicked-list"'],
+        # 버전 쿼리(?v=12 …)는 숫자만 바뀌므로 정규식으로 확인합니다.
+        "index.html": [r"styles\.css\?v=\d+", r"app\.js\?v=\d+", 'id="kicked"', 'id="ceo-member-manage"', 'id="ceo-kicked-list"'],
         "app.js": ["kickMember", "restoreMember", "kicked", "kickKey", "KNOWN_MEMBERS", "renderKickedState"],
         "config.js": ["KNOWN_MEMBERS", "ALL_RESPONSE_MEMBERS", "IMAGE_RULES"],
         "styles.css": ["member-row", "kick-btn", "kicked"],
     }
-    for path in ["", "app.js?v=11", "styles.css?v=11", "config.js?v=11"]:
+    for path in ["", "app.js", "styles.css", "config.js"]:
         name = "index.html" if not path else path.split("?")[0]
         url = urllib.parse.urljoin(LIVE, path) if path else LIVE
         try:
@@ -722,11 +724,11 @@ def live_assets():
         except Exception as exc:  # noqa: BLE001
             RES.fail(f"HTTP {path or 'index'}", str(exc))
             continue
-        missing = [m for m in marks.get(name, []) if m not in body]
+        missing = [m for m in marks.get(name, []) if not re.search(m, body)]
         if missing:
             RES.fail(f"HTTP {status} {path or 'index'}", f"빠진 표식: {missing}")
         else:
-            RES.ok(f"HTTP {status} {path or 'index'}", f"{len(body)} bytes · v11 표식 확인")
+            RES.ok(f"HTTP {status} {path or 'index'}", f"{len(body)} bytes · 표식 확인")
 
 
 def main():

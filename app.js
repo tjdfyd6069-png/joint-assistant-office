@@ -6,7 +6,7 @@
 import {
   ROOM, BADGES, BADGE_COLORS, STATUSES, MENTION_MEMBERS, ALL_CALL_TOKENS,
   ALL_RESPONSE_MEMBERS, QUICK_TAGS, IMAGE_RULES, KNOWN_MEMBERS,
-} from './config.js?v=11';   // v11: 내보내기/복구·멤버 관리 목록까지 브라우저 캐시와 무관하게 받기
+} from './config.js?v=12';   // v12: 순위·캐시 버스팅까지 한 번에 받기
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
 
 /* ───────────── 방 정의 ───────────── */
@@ -60,6 +60,72 @@ function relTime(ts) {
 }
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
+/* ───────────── 작업 시간 순위: 날짜·시간 계산 (v12) ─────────────
+   월 키는 브라우저 지역 시간 기준 'YYYY-MM'. 달 경계도 지역 시간 0시 기준입니다. */
+
+const DAY_MS = 86_400_000;
+const TASK_MAX_MS = 31 * DAY_MS;      // 한 할 일이 아무리 오래 열려 있어도 31일까지만 인정
+const WORK_TICK_MS = 60_000;          // 접속 시간 누적 주기(1분)
+const WORK_MAX_DELTA = WORK_TICK_MS * 3;
+const LS_RANK_METRIC = 'joffice.rank.metric';
+
+const RANK_METRICS = [
+  { id: 'task',   label: '할 일 진행 시간', emoji: '🗂' },
+  { id: 'active', label: '접속·활동 시간', emoji: '🟢' },
+];
+const RANK_NOTE = {
+  task: "할 일이 '진행 중'이 된 때부터 '완료'까지 쌓인 시간이에요. 진행 중인 일은 지금까지 계속 더해집니다.",
+  active: '접속해 있는 동안 1분마다 쌓이는 시간이에요. 창을 숨기면 멈추고, 그동안 보낸 메시지 수도 함께 셉니다.',
+};
+
+function monthKeyOf(ts = now()) {
+  const d = new Date(Number(ts) || now());
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthRange(key) {
+  const m = /^(\d{4})-(\d{1,2})$/.exec(String(key || ''));
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  if (!y || !mo || mo < 1 || mo > 12) return null;
+  return {
+    y,
+    m: mo,
+    start: new Date(y, mo - 1, 1, 0, 0, 0, 0).getTime(),
+    end: new Date(y, mo, 1, 0, 0, 0, 0).getTime(),
+    days: new Date(y, mo, 0).getDate(),
+  };
+}
+
+const monthLabel = (key) => {
+  const r = monthRange(key);
+  return r ? `${r.y}년 ${r.m}월` : String(key || '');
+};
+const monthShort = (key) => {
+  const r = monthRange(key);
+  return r ? `${r.m}월` : String(key || '');
+};
+function shiftMonth(key, delta) {
+  const r = monthRange(key);
+  if (!r) return monthKeyOf(now());
+  return monthKeyOf(new Date(r.y, r.m - 1 + delta, 1).getTime());
+}
+
+/** 41시간 17분 / 22분 / 0분 */
+function fmtDur(ms) {
+  const mins = Math.max(0, Math.round((Number(ms) || 0) / 60000));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return h > 0 ? `${h}시간 ${m}분` : `${m}분`;
+}
+
+/** 항상 'N시간 M분' 으로 보여 주는 형식 (title·스크린리더용) */
+function fmtDurFull(ms) {
+  const mins = Math.max(0, Math.round((Number(ms) || 0) / 60000));
+  return `${Math.floor(mins / 60)}시간 ${mins % 60}분`;
+}
 
 const safeUrl = (raw) => {
   try {
@@ -246,6 +312,13 @@ const state = {
   loadedMessages: false,
   entered: false,           // 잠금을 풀고 본 화면에 들어온 상태
   amKicked: false,          // 내가 내보내진 상태
+
+  /* v12: 작업 시간 순위 */
+  workTime: {},             // workTime/{monthKey}/{safeKey} 구독값
+  work: { sessionId: '', monthKey: '', acc: 0, msgs: 0, at: 0 },   // 내 접속 시간(세션 누적)
+  workTimer: null,
+  rank: { month: monthKeyOf(), metric: 'task' },   // 보고 있는 달 · 시간 기준
+  rankTimer: null,
 };
 
 const pickers = {};
@@ -527,14 +600,17 @@ class LocalStore {
   constructor(roomId) {
     this.prefix = `joffice.${roomId}.`;
     this.listeners = new Map();
+    this.objListeners = new Map();
     this.channel = 'BroadcastChannel' in window ? new BroadcastChannel(`joffice:${roomId}`) : null;
     this.channel?.addEventListener('message', (e) => {
       const key = e.data?.key;
-      if (key) this.emit(key);
+      if (key) { this.emit(key); this.emitObj(key); }
     });
     window.addEventListener('storage', (e) => {
       if (!e.key || !e.key.startsWith(this.prefix)) return;
-      this.emit(e.key.slice(this.prefix.length));
+      const key = e.key.slice(this.prefix.length);
+      this.emit(key);
+      this.emitObj(key);
     });
   }
 
@@ -599,6 +675,59 @@ class LocalStore {
   async restoreMember(name) {
     const id = kickKey(name);
     this._write('kicked', this._read('kicked').filter((x) => x.id !== id));
+    return true;
+  }
+
+  /* ── 작업 시간 (v12) — workTime/{monthKey}/{safeKey}/sessions/{sessionId} ──
+     월별 객체라 배열 전용인 _read/_write 대신 별도 객체 읽기·쓰기를 씁니다. */
+
+  _readObj(key) {
+    try {
+      const v = JSON.parse(localStorage.getItem(this.prefix + key) || 'null');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  }
+
+  emitObj(key) {
+    const subs = this.objListeners.get(key);
+    if (!subs) return;
+    const value = this._readObj(key);
+    for (const cb of subs) cb(value);
+  }
+
+  subscribeWorkTime(cb) {
+    if (!this.objListeners.has('workTime')) this.objListeners.set('workTime', new Set());
+    this.objListeners.get('workTime').add(cb);
+    cb(this._readObj('workTime'));
+    return () => this.objListeners.get('workTime')?.delete(cb);
+  }
+
+  async writeWork(monthKey, key, sessionId, patch = {}) {
+    if (!monthKey || !key || !sessionId) return false;
+    const all = this._readObj('workTime');
+    const month = all[monthKey] && typeof all[monthKey] === 'object' ? all[monthKey] : {};
+    const member = month[key] && typeof month[key] === 'object' ? month[key] : {};
+    const sessions = member.sessions && typeof member.sessions === 'object' ? member.sessions : {};
+    month[key] = {
+      ...member,
+      name: String(patch.name || member.name || '').slice(0, 40),
+      badge: String(patch.badge || member.badge || '').slice(0, 20),
+      updatedAt: now(),
+      sessions: {
+        ...sessions,
+        [sessionId]: { ms: Math.round(Number(patch.ms) || 0), msgs: Math.max(0, Math.round(Number(patch.msgs) || 0)), at: Number(patch.at) || now() },
+      },
+    };
+    all[monthKey] = month;
+    try {
+      localStorage.setItem(this.prefix + 'workTime', JSON.stringify(all));
+    } catch (err) {
+      console.warn('[local] 시간 기록 실패', err);
+    }
+    this.emitObj('workTime');
+    this.channel?.postMessage({ key: 'workTime' });
     return true;
   }
 }
@@ -683,9 +812,42 @@ class FirebaseStore {
     return true;
   }
 
+  /* ── 작업 시간 (v12) — workTime/{monthKey}/{safeKey}/sessions/{sessionId} ──
+     내 세션 잎만 절대값으로 쓰기 때문에 여러 탭·사람이 동시에 써도 덮어쓰지 않습니다. */
+  subscribeWorkTime(cb) {
+    const { ref, onValue } = this.api;
+    return onValue(
+      ref(this.db, this.path('workTime')),
+      (snap) => {
+        const val = snap.val() || {};
+        cb(val && typeof val === 'object' ? val : {});
+      },
+      (err) => {
+        console.warn('[firebase] 작업 시간 수신 오류', err);
+        cb({});
+      },
+    );
+  }
+
+  async writeWork(monthKey, key, sessionId, patch = {}) {
+    if (!monthKey || !key || !sessionId) return false;
+    const { ref, update } = this.api;
+    // 한 번의 update 로 멤버 노드와 내 세션 잎을 함께 씁니다(다중 경로 키).
+    await update(ref(this.db, `${this.path('workTime')}/${monthKey}/${key}`), {
+      name: String(patch.name || '').slice(0, 40),
+      badge: String(patch.badge || '').slice(0, 20),
+      updatedAt: now(),
+      [`sessions/${sessionId}`]: {
+        ms: Math.round(Number(patch.ms) || 0),
+        msgs: Math.max(0, Math.round(Number(patch.msgs) || 0)),
+        at: Number(patch.at) || now(),
+      },
+    });
+    return true;
+  }
+
   /** 이름(또는 배지)이 일치하는 접속자 자리(presence)를 지웁니다. */
-  async prunePresence(names) {
-    const wanted = new Set((names || []).map(normName).filter(Boolean));
+  async prunePresence(names) {    const wanted = new Set((names || []).map(normName).filter(Boolean));
     if (!wanted.size) return 0;
     const { ref, remove } = this.api;
     const targets = state.data.presence.filter(
@@ -979,7 +1141,16 @@ async function enterApp() {
     renderMessages(false);
   });
 
+  if (typeof state.store.subscribeWorkTime === 'function') {
+    state.store.subscribeWorkTime((val) => {
+      state.workTime = val && typeof val === 'object' ? val : {};
+      renderCeoRankMini();
+      if (isRankOpen()) renderRank();
+    });
+  }
+
   if (state.mode === 'firebase') startPresence();
+  startWorkClock();
 
   const params = new URLSearchParams(location.search);
   const wanted = params.get('room') || location.hash.replace('#', '');
@@ -1034,6 +1205,81 @@ async function startPresence() {
     renderLounge();
     renderCeo();
   });
+}
+
+/* ───────────── 작업 시간 기록 (v12) ─────────────
+   내가 접속해 있는 동안 1분마다 내 세션 잎에 누적 시간을 적습니다.
+   저장 위치: workTime/{monthKey}/{safeKey}/sessions/{sessionId} = { ms, msgs, at }
+   · 세션 잎은 절대값이라 동시에 여러 탭·사람이 써도 서로 덮어쓰지 않습니다.
+   · 자리를 비우면(창을 숨기면) 시간이 쌓이지 않고, 내보내진(kicked) 동안에도 멈춥니다.
+   · 달이 바뀌면 새 세션으로 시작해 새 달 버킷에 기록합니다. */
+
+function ensureWorkSession(at = now()) {
+  const monthKey = monthKeyOf(at);
+  if (!state.work.sessionId || state.work.monthKey !== monthKey) {
+    state.work.sessionId = uid();
+    state.work.monthKey = monthKey;
+    state.work.acc = 0;
+    state.work.msgs = 0;
+    state.work.at = at;
+  }
+  return state.work;
+}
+
+async function writeWorkTick() {
+  if (!state.store || typeof state.store.writeWork !== 'function') return false;
+  const name = String(state.profile.name || '').trim();
+  if (!name) return false;
+  const w = ensureWorkSession();
+  try {
+    await state.store.writeWork(w.monthKey, kickKey(name), w.sessionId, {
+      name,
+      badge: state.profile.badge,
+      ms: Math.round(w.acc),
+      msgs: w.msgs,
+      at: now(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('[work] 시간 기록을 남기지 못했어요', err);
+    return false;
+  }
+}
+
+/** 지난 1분 남짓의 접속 시간을 쌓아 저장합니다. */
+function flushWorkTime() {
+  const t = now();
+  const w = ensureWorkSession(t);
+  const delta = Math.min(Math.max(0, t - (w.at || t)), WORK_MAX_DELTA);
+  w.at = t;
+  if (!state.entered || state.amKicked) return;
+  if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+  w.acc += delta;
+  writeWorkTick();
+}
+
+function startWorkClock() {
+  if (state.workTimer) return;
+  ensureWorkSession();
+  state.work.at = now();
+  state.workTimer = setInterval(flushWorkTime, WORK_TICK_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') state.work.at = now();
+    else flushWorkTime();
+  });
+  window.addEventListener('pagehide', flushWorkTime);
+  writeWorkTick();
+}
+
+/** 메시지를 보낼 때 활동 수도 함께 올립니다. */
+function bumpWorkActivity(count = 1) {
+  const w = ensureWorkSession();
+  const t = now();
+  const delta = Math.min(Math.max(0, t - (w.at || t)), WORK_MAX_DELTA);
+  w.at = t;
+  w.msgs += Math.max(0, count);
+  if (state.entered && !state.amKicked && document.visibilityState === 'visible') w.acc += delta;
+  writeWorkTick();
 }
 
 /* ───────────── 사무실 지도 · 핀 ───────────── */
@@ -1331,6 +1577,8 @@ function renderKickedState() {
     }
     document.body.classList.add('kicked-out');
     $('#room-modal').hidden = true;
+    const rank = $('#rank-modal');          // v12: 순위 창도 함께 닫습니다
+    if (rank) rank.hidden = true;
     document.body.style.overflow = '';
     if (state.entered) $('#app').hidden = true;
     screen.hidden = false;
@@ -1430,6 +1678,358 @@ function renderCeoMembers() {
   }
 }
 
+/* ───────────── 작업 시간 순위 (v12) ─────────────
+   두 가지 기준을 모두 계산해 토글합니다.
+   1) task   : tasks 의 startedAt → completedAt (진행 중이면 지금까지). 달 경계에서 잘라 월별로 합칩니다.
+   2) active : workTime/{monthKey}/{safeKey}/sessions 의 ms 합 + 보낸 메시지 수
+   내보내진(kicked) 멤버는 두 기준 모두에서 제외되고, 복구되면 다시 나옵니다. */
+
+/** 상태 전환 시 찍는 시각 — 진행 중이 된 때(startedAt)와 완료한 때(completedAt) */
+function taskTimePatch(task, nextStatus) {
+  const t = now();
+  const prev = task?.status || 'todo';
+  if (nextStatus === prev) return {};
+  if (nextStatus === 'doing') {
+    return { startedAt: t, completedAt: null };
+  }
+  if (nextStatus === 'done') {
+    // startedAt 이 없는 예전 할 일은 만든 시각을 시작점으로 보고(과거 데이터 방어),
+    // 그 사실을 startedAtInferred 로 남깁니다.
+    const recorded = Number(task?.startedAt) || 0;
+    return {
+      startedAt: recorded || Number(task?.ts) || t,
+      completedAt: t,
+      startedAtInferred: recorded ? null : true,
+    };
+  }
+  return { completedAt: null };
+}
+
+/** 달별·담당자별 할 일 시간·건수 */
+function taskStatsFor(monthKey) {
+  const out = new Map();
+  const range = monthRange(monthKey);
+  if (!range) return out;
+  const tRef = now();
+
+  for (const task of state.data.tasks || []) {
+    const name = String(task.assignee || task.by || '').trim().slice(0, 40);
+    if (!name) continue;
+    const status = task.status || 'todo';
+    const created = Number(task.ts) || 0;
+
+    let s = 0;
+    let e = 0;
+    let counted = false;
+    if (status === 'done') {
+      e = Number(task.completedAt) || created || tRef;
+      s = Number(task.startedAt) || created || e;
+      counted = e >= range.start && e < range.end;          // 완료한 달에 1건
+    } else if (status === 'doing') {
+      s = Number(task.startedAt) || created || tRef;
+      e = tRef;                                             // 지금까지 계속
+      counted = s >= range.start && s < range.end;
+    } else {
+      counted = created >= range.start && created < range.end;   // 대기: 만든 달에 1건
+    }
+
+    const span = s && e > s ? Math.min(e - s, TASK_MAX_MS) : 0;
+    const inside = span ? Math.max(0, Math.min(e, range.end) - Math.max(s, range.start)) : 0;
+    if (!counted && !inside) continue;          // 이 달과 관계없는 할 일은 건너듭니다
+
+    const key = normName(name);
+    const rec = out.get(key) || { name, ms: 0, done: 0, doing: 0, todo: 0 };
+    rec.ms += inside;
+    if (status === 'done') rec.done += 1;
+    else if (status === 'doing') rec.doing += 1;
+    else rec.todo += 1;
+    out.set(key, rec);
+  }
+  return out;
+}
+
+/** 달별·멤버별 접속·활동 기록 */
+function activeStatsFor(monthKey) {
+  const out = new Map();
+  const bucket = state.workTime?.[monthKey];
+  if (!bucket || typeof bucket !== 'object') return out;
+
+  for (const [key, raw] of Object.entries(bucket)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = String(raw.name || key || '').trim().slice(0, 40);
+    if (!name) continue;
+    let ms = Number(raw.activeMs) || 0;       // 옛 형식 호환
+    let msgs = Number(raw.msgs) || 0;
+    if (raw.sessions && typeof raw.sessions === 'object') {
+      for (const s of Object.values(raw.sessions)) {
+        ms += Number(s?.ms) || 0;
+        msgs += Number(s?.msgs) || 0;
+      }
+    }
+    out.set(normName(name), { name, ms, msgs });
+  }
+
+  // 내 세션은 아직 저장되기 전 몇십 초가 있을 수 있어 라이브 값으로 보정합니다.
+  if (monthKey === state.work.monthKey && state.work.sessionId) {
+    const myName = String(state.profile.name || '').trim();
+    const key = normName(myName);
+    if (key) {
+      const rec = out.get(key) || { name: myName, ms: 0, msgs: 0 };
+      const written = Number(bucket[kickKey(myName)]?.sessions?.[state.work.sessionId]?.ms) || 0;
+      const delta = Math.max(0, (Number(state.work.acc) || 0) - written);
+      out.set(key, { ...rec, ms: rec.ms + delta });
+    }
+  }
+  return out;
+}
+
+/** 순위 목록 — 참여한 사람만(현재 달은 접속자·나 포함) */
+function rankRows(monthKey, metric = state.rank.metric) {
+  const tStats = taskStatsFor(monthKey);
+  const aStats = activeStatsFor(monthKey);
+  const rows = new Map();
+
+  const touch = (rawName) => {
+    const name = String(rawName || '').trim().slice(0, 40);
+    if (!name) return null;
+    if (isKicked(name)) return null;                    // 강퇴된 멤버는 순위에서 제외
+    const key = normName(name);
+    const cur = rows.get(key) || {
+      key, name, taskMs: 0, activeMs: 0, msgs: 0, done: 0, doing: 0, todo: 0,
+    };
+    rows.set(key, cur);
+    return cur;
+  };
+
+  for (const st of tStats.values()) {
+    const rec = touch(st.name);
+    if (!rec) continue;
+    rec.taskMs += st.ms;
+    rec.done += st.done;
+    rec.doing += st.doing;
+    rec.todo += st.todo;
+  }
+  for (const st of aStats.values()) {
+    const rec = touch(st.name);
+    if (!rec) continue;
+    rec.activeMs += st.ms;
+    rec.msgs += st.msgs;
+  }
+
+  // 이번 달에는 아직 시간이 0분이어도 접속 중인 사람·나를 보여 줍니다.
+  if (monthKey === monthKeyOf(now())) {
+    touch(state.profile.name);
+    for (const p of visiblePresence()) touch(p.name);
+  }
+
+  const list = [...rows.values()].map((r) => ({
+    ...r,
+    ms: Math.max(0, Math.round(metric === 'active' ? r.activeMs : r.taskMs)),
+  }));
+  list.sort((a, b) => (b.ms - a.ms)
+    || ((b.done + b.doing) - (a.done + a.doing))
+    || a.name.localeCompare(b.name, 'ko'));
+  return list;
+}
+
+const rankMedal = (i) => (i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : String(i + 1));
+
+function rankFaceNode(row, size = 'md') {
+  return el('div', {
+    class: `rank-face rank-face-${size}`,
+    style: `background:${colorOf(row.name)}`,
+    'aria-hidden': 'true',
+    text: initialOf(row.name),
+  });
+}
+
+function rankChips(row, metric) {
+  const chips = metric === 'active'
+    ? [`메시지 ${row.msgs}건`, `완료 ${row.done}건`, `진행 ${row.doing}건`]
+    : [`완료 ${row.done}건`, `진행 ${row.doing}건`, row.todo ? `대기 ${row.todo}건` : null];
+  return el('div', { class: 'rank-chips' },
+    ...chips.filter(Boolean).map((t) => el('span', { text: t })),
+  );
+}
+
+function rankPeriodText(monthKey) {
+  const range = monthRange(monthKey);
+  if (!range) return '';
+  const isCurrent = monthKey === monthKeyOf(now());
+  return isCurrent
+    ? `${range.m}월 1일부터 지금까지`
+    : `${range.m}월 1일부터 ${range.m}월 ${range.days}일까지`;
+}
+
+function renderRankHero(rows, monthKey, metric) {
+  const box = $('#rank-hero');
+  if (!box) return;
+  const isCurrent = monthKey === monthKeyOf(now());
+  const top = rows[0] || null;
+  const tag = `👑 ${isCurrent ? '이번 달' : monthShort(monthKey)} 1등`;
+
+  if (!top) {
+    box.replaceChildren(
+      el('div', { class: 'rank-tag', text: tag }),
+      el('div', { class: 'rank-empty', text: '이 달에는 아직 기록이 없어요.' }),
+      el('div', { class: 'rank-sub', text: "작업실에서 할 일을 '진행 중'으로 옮기면 시간이 쌓입니다." }),
+    );
+    return;
+  }
+  box.replaceChildren(
+    el('div', { class: 'rank-tag', text: tag }),
+    rankFaceNode(top, 'lg'),
+    el('div', { class: 'rank-name', text: top.name }),
+    el('div', { class: 'rank-time', text: fmtDur(top.ms) }),
+    el('div', { class: 'rank-sub', text: rankPeriodText(monthKey) }),
+    rankChips(top, metric),
+  );
+}
+
+function renderRankZero(rows, monthKey, metric) {
+  const box = $('#rank-zero');
+  if (!box) return;
+  const isCurrent = monthKey === monthKeyOf(now());
+  const tag = `🐢 ${isCurrent ? '이번 달' : monthShort(monthKey)} 꼴등`;
+  const bottom = rows.length > 1 ? rows[rows.length - 1] : null;
+
+  if (!bottom) {
+    box.replaceChildren(
+      el('div', { class: 'rank-tag', text: tag }),
+      el('div', { class: 'rank-empty', text: '비교할 멤버가 아직 없어요.' }),
+      el('div', { class: 'rank-sub', text: '두 사람 이상 기록이 쌓이면 가장 적게 일한 사람을 보여 드려요.' }),
+    );
+    return;
+  }
+  box.replaceChildren(
+    el('div', { class: 'rank-tag', text: tag }),
+    rankFaceNode(bottom, 'sm'),
+    el('div', { class: 'rank-name', text: bottom.name }),
+    el('div', { class: 'rank-time', text: fmtDur(bottom.ms) }),
+    el('div', { class: 'rank-sub', text: `참여 기록이 있는 멤버 중 · 0분 포함` }),
+    rankChips(bottom, metric),
+  );
+}
+
+function renderRankList(rows, monthKey, metric) {
+  const list = $('#rank-list');
+  if (!list) return;
+  const title = $('#rank-list-title');
+  if (title) title.textContent = `⏱️ ${monthShort(monthKey)} 일한 시간 순위`;
+  const note = $('#rank-note');
+  if (note) note.textContent = RANK_NOTE[metric] || '';
+  if (!rows.length) {
+    list.replaceChildren(el('li', { class: 'rank-empty-row', text: '아직 순위가 없어요.' }));
+    return;
+  }
+  const max = Math.max(...rows.map((r) => r.ms), 1);
+  const meKey = normName(state.profile.name);
+  list.replaceChildren(
+    ...rows.map((row, i) => el('li', {
+      class: `rank-row${row.key === meKey ? ' rank-row-me' : ''}`,
+      'data-name': row.name,
+      'data-ms': String(row.ms),
+      'data-rank': String(i + 1),
+    },
+      el('span', { class: `rank-medal${i < 3 ? ' top' : ''}`, text: rankMedal(i) }),
+      el('span', { class: 'rank-row-name', title: row.name, text: row.name }),
+      el('span', { class: 'rank-bar' },
+        el('i', {
+          style: `width:${row.ms > 0 ? Math.max(3, Math.round((row.ms / max) * 100)) : 0}%;background:${colorOf(row.name)}`,
+        }),
+      ),
+      el('span', { class: 'rank-row-time', title: fmtDurFull(row.ms), text: fmtDur(row.ms) }),
+    )),
+  );
+}
+
+function renderRankControls(rows, monthKey, metric) {
+  const label = $('#rank-month-label');
+  if (label) label.textContent = monthLabel(monthKey);
+  const prev = $('#rank-prev');
+  const next = $('#rank-next');
+  const current = monthKeyOf(now());
+  if (prev) prev.disabled = false;
+  if (next) next.disabled = monthKey >= current;      // 앞으로의 달은 없음
+
+  const box = $('#rank-metrics');
+  if (box) {
+    box.replaceChildren(
+      ...RANK_METRICS.map((m) => el('button', {
+        type: 'button',
+        role: 'tab',
+        class: m.id === metric ? 'on' : '',
+        'data-metric': m.id,
+        'aria-selected': m.id === metric ? 'true' : 'false',
+        text: `${m.emoji} ${m.label}`,
+      })),
+    );
+  }
+  const desc = $('#rank-desc');
+  if (desc) desc.textContent = `${rows.length}명 · ${RANK_METRICS.find((m) => m.id === metric)?.label || ''}`;
+}
+
+function renderRank() {
+  const monthKey = monthRange(state.rank.month) ? state.rank.month : monthKeyOf(now());
+  state.rank.month = monthKey;
+  const metric = state.rank.metric === 'active' ? 'active' : 'task';
+  const rows = rankRows(monthKey, metric);
+  renderRankControls(rows, monthKey, metric);
+  renderRankHero(rows, monthKey, metric);
+  renderRankZero(rows, monthKey, metric);
+  renderRankList(rows, monthKey, metric);
+}
+
+/** 대표실 카드 미리보기 — 이번 달 상위 3명 */
+function renderCeoRankMini() {
+  const box = $('#ceo-rank-mini');
+  if (!box) return;
+  const monthKey = monthKeyOf(now());
+  const rows = rankRows(monthKey, state.rank.metric).slice(0, 3);
+  const count = $('#ceo-rank-top');
+  if (count) count.textContent = rows.length ? `${monthLabel(monthKey)}` : '';
+  if (!rows.length) {
+    box.replaceChildren(el('div', {
+      class: 'rank-mini-empty',
+      text: "이번 달 기록이 아직 없어요 — 작업실에서 할 일을 '진행 중'으로 옮기면 시간이 쌓입니다.",
+    }));
+    return;
+  }
+  box.replaceChildren(
+    ...rows.map((row, i) => el('div', { class: 'rank-mini-row', 'data-name': row.name },
+      el('span', { class: 'rank-medal', text: rankMedal(i) }),
+      el('b', { text: row.name }),
+      el('span', { class: 't', text: fmtDur(row.ms) }),
+    )),
+  );
+}
+
+function isRankOpen() {
+  const modal = $('#rank-modal');
+  return Boolean(modal) && !modal.hidden;
+}
+
+function openRank() {
+  const modal = $('#rank-modal');
+  if (!modal) return;
+  renderRank();
+  modal.hidden = false;
+  document.body.style.overflow = 'hidden';
+  $('#rank-close')?.focus?.();
+  clearInterval(state.rankTimer);
+  state.rankTimer = setInterval(() => { if (isRankOpen()) renderRank(); }, 30_000);   // 진행 중 시간 라이브
+}
+
+function closeRank() {
+  const modal = $('#rank-modal');
+  clearInterval(state.rankTimer);
+  state.rankTimer = null;
+  if (!modal || modal.hidden) return;
+  modal.hidden = true;
+  const sheet = $('#room-modal');
+  document.body.style.overflow = sheet && !sheet.hidden ? 'hidden' : '';
+}
+
 /* ───────────── 대표실 ───────────── */
 
 function renderCeo() {
@@ -1504,6 +2104,7 @@ function renderCeo() {
   }
 
   renderCeoMembers();
+  renderCeoRankMini();
 }
 
 /* ───────────── 탕비실 ───────────── */
@@ -1599,8 +2200,16 @@ function applyMeDialog() {
   const name = $('#me-name-input').value.trim().slice(0, 16);
   if (!name) return;
   const badge = pickers.me?.get() || state.profile.badge;
+  const renamed = normName(name) !== normName(state.profile.name);
+  if (renamed) flushWorkTime();            // 바뀌기 전 이름으로 지금까지의 시간을 먼저 남깁니다
   state.profile = { name, badge: badge || BADGES[0] };
   saveProfile();
+  if (renamed) {                            // 새 이름은 새 세션으로 (이전 세션 기록은 그대로 유지)
+    state.work.sessionId = '';
+    state.work.acc = 0;
+    state.work.msgs = 0;
+    ensureWorkSession();
+  }
   renderMe();
   renderTaskAssignees();
   renderLounge();
@@ -1839,6 +2448,7 @@ async function sendMessage(text, {
     return false;
   }
   if (consume) clearComposerExtras();
+  bumpWorkActivity(1);                     // v12: 보낸 메시지 수 → 접속·활동 시간 기록에 함께
   if (state.room === 'chat') scrollChatToBottom(true);
   return true;
 }
@@ -2362,7 +2972,8 @@ function bindEvents() {
       const nextStatus = STATUSES[nextIdx].id;
       if (nextStatus === (task.status || 'todo')) return;
       try {
-        await state.store.update('tasks', id, { status: nextStatus });
+        // v12: 진행 중으로 바뀐 시각·완료 시각을 함께 기록해 순위 계산에 씁니다.
+        await state.store.update('tasks', id, { status: nextStatus, ...taskTimePatch(task, nextStatus) });
         await notifyTask('move', { ...task, status: nextStatus });
       } catch (err) { toast(errText(err)); }
     }
@@ -2413,6 +3024,32 @@ function bindEvents() {
   $('#online-btn').addEventListener('click', () => openRoom('lounge', { fromMap: true }));
   $('#backup-btn').addEventListener('click', downloadBackup);
 
+  /* ── 작업 시간 순위 (v12) ── */
+  $('#rank-btn').addEventListener('click', openRank);
+  $('#ceo-rank-open').addEventListener('click', openRank);
+  $('#rank-close').addEventListener('click', closeRank);
+  $('#rank-modal').addEventListener('click', (e) => {
+    if (e.target.id === 'rank-modal') closeRank();
+  });
+  $('#rank-prev').addEventListener('click', () => {
+    state.rank.month = shiftMonth(state.rank.month, -1);
+    renderRank();
+  });
+  $('#rank-next').addEventListener('click', () => {
+    const nextMonth = shiftMonth(state.rank.month, 1);
+    if (nextMonth > monthKeyOf(now())) return;
+    state.rank.month = nextMonth;
+    renderRank();
+  });
+  $('#rank-metrics').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-metric]');
+    if (!btn) return;
+    state.rank.metric = btn.dataset.metric === 'active' ? 'active' : 'task';
+    try { localStorage.setItem(LS_RANK_METRIC, state.rank.metric); } catch { /* 무시 */ }
+    renderRank();
+    renderCeoRankMini();
+  });
+
   $('#sheet-close').addEventListener('click', closeSheet);
   $('#room-modal').addEventListener('click', (e) => {
     if (e.target.id === 'room-modal') closeSheet();
@@ -2435,6 +3072,7 @@ function bindEvents() {
     if (e.key !== 'Escape') return;
     const lb = $('#lightbox');
     if (lb && !lb.hidden) { closeLightbox(); return; }
+    if (isRankOpen()) { closeRank(); return; }
     if (state.replyTo) { state.replyTo = null; renderReplyBar(); return; }
     closeSheet();
   });
@@ -2470,6 +3108,10 @@ function bindEvents() {
 async function boot() {
   loadProfile();
   try { state.soundOn = localStorage.getItem(LS_SOUND) === '1'; } catch { /* 무시 */ }
+  try {
+    const savedMetric = localStorage.getItem(LS_RANK_METRIC);
+    if (savedMetric === 'active' || savedMetric === 'task') state.rank.metric = savedMetric;
+  } catch { /* 무시 */ }
 
   $('#lock-mode').textContent = isFirebaseConfigured(firebaseConfig) ? '실시간 동기화 모드' : '로컬 미리보기 모드';
   $('#name-input').value = state.profile.name || '';

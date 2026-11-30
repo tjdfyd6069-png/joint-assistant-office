@@ -674,6 +674,10 @@ select {
   .dialog form { padding: 18px; }
 }
 
+@media (hover: none) {
+  .msg-actions { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
 }

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,13 +13,17 @@ import { firebaseConfig, isFirebaseConfigured } from './firebase-config.js';
 const run = promisify(execFile);
 const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const hexKeyPattern = /^[0-9a-f]{64}$/i;
+const pushKeyPattern = /^[-_a-zA-Z0-9]{20}$/;
 const allCall = new RegExp('@(?:' + ALL_CALL_TOKENS.join('|') + ')(?![A-Za-z0-9가-힣_])', 'i');
 const maxAge = 24 * 60 * 60 * 1000;
 const maxClockSkew = 5 * 60 * 1000;
-const stateRoot = resolve(
+const defaultStateRoot = resolve(
   process.env.LOCALAPPDATA || process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'),
   'joint-office-codex', ROOM.id,
 );
+const stateRoot = process.env.JOINT_OFFICE_STATE_DIR
+  ? resolve(process.env.JOINT_OFFICE_STATE_DIR)
+  : defaultStateRoot;
 
 function recordSignature(record, secret, roomId) {
   const data = [1, roomId, record.id, record.ts, record.sender, record.text];
@@ -72,14 +76,19 @@ async function loadPairing() {
   return { ...pairing, roomId: ROOM.id };
 }
 
-function firebaseInbox() {
+function firebaseRoom() {
   if (!isFirebaseConfigured(firebaseConfig)) throw new Error('회의실의 Firebase 설정을 채워 주세요.');
   const url = new URL(firebaseConfig.databaseURL);
   if (url.protocol !== 'https:' || !/\.(firebaseio\.com|firebasedatabase\.app)$/i.test(url.hostname)
       || url.username || url.password || url.search || url.hash) {
     throw new Error('Firebase Realtime Database의 HTTPS 주소를 확인해 주세요.');
   }
-  url.pathname = '/rooms/' + encodeURIComponent(ROOM.id) + '/codexInbox.json';
+  url.pathname = '/rooms/' + encodeURIComponent(ROOM.id) + '/';
+  return url;
+}
+
+function firebaseInbox(room = firebaseRoom()) {
+  const url = new URL('codexInbox.json', room);
   url.searchParams.set('orderBy', JSON.stringify('$key'));
   url.searchParams.set('limitToLast', '100');
   return url;
@@ -227,6 +236,138 @@ async function readOnce() {
   }
 }
 
+async function loadReplySettings() {
+  try {
+    const settings = await readJson(join(stateRoot, 'auto-replies.json'));
+    if (!Number.isSafeInteger(settings.enabledAt)) throw new Error('자동 답장 설정을 읽을 수 없습니다.');
+    return settings;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    throw new Error('먼저 enable-replies 명령으로 자동 답장을 시작하세요.');
+  }
+}
+
+async function enableReplies() {
+  await loadPairing();
+  try {
+    await writeFile(join(stateRoot, 'auto-replies.json'), JSON.stringify({ enabledAt: Date.now() }) + '\n', {
+      flag: 'wx',
+      mode: 0o600,
+    });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  await loadReplySettings();
+}
+
+async function firebaseJson(url, options = {}) {
+  const response = await fetch(url, { ...options, signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error('Firebase 요청 실패 (HTTP ' + response.status + ').');
+  return response.json();
+}
+
+function replyKey(record) {
+  return 'codex_' + record.id.toLowerCase();
+}
+
+function messageUrl(room, id) {
+  return new URL('messages/' + id + '.json', room);
+}
+
+function replyReceipt(directory, record) {
+  return join(directory, replyKey(record));
+}
+
+async function exists(path) {
+  try {
+    await access(path);
+    return true;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+function replyMatches(value, id, record) {
+  return value?.codexReply === true && value.codexCallId === record.id && value.replyTo?.id === id;
+}
+
+async function isOriginalCall(room, id, record) {
+  const original = await firebaseJson(messageUrl(room, id));
+  return original?.codexForwarded === true
+    && (original.codexCallId === undefined || original.codexCallId === record.id)
+    && original.name === record.sender && original.ts === record.ts && original.text === record.text;
+}
+
+export async function pendingReplies({ room, setup, enabledAt, receipts }) {
+  const snapshot = await firebaseJson(firebaseInbox(room)) ?? {};
+  const pending = [];
+  const seen = new Set();
+  for (const id of Object.keys(snapshot).sort()) {
+    const record = snapshot[id];
+    if (!pushKeyPattern.test(id) || !acceptsRecord(record, setup) || record.ts < enabledAt || seen.has(record.id)) continue;
+    const receipt = replyReceipt(receipts, record);
+    if (await exists(receipt)) continue;
+    if (!(await isOriginalCall(room, id, record))) continue;
+
+    const previous = await firebaseJson(messageUrl(room, replyKey(record)));
+    if (previous !== null) {
+      if (!replyMatches(previous, id, record)) throw new Error('이 호출의 답장 위치에 다른 메시지가 있습니다.');
+      await writeFile(receipt, '', { flag: 'a', mode: 0o600 });
+      continue;
+    }
+    seen.add(record.id);
+    pending.push({ id, sender: record.sender, text: record.text });
+    if (pending.length === 3) break;
+  }
+  return pending;
+}
+
+export async function postReply({ room, setup, receipts }, id, body) {
+  if (!pushKeyPattern.test(id)) throw new Error('Firebase 메시지 ID를 확인해 주세요.');
+  const text = body.trim();
+  if (!text || text.length > 2000) throw new Error('답장 본문은 1자 이상 2,000자 이하여야 합니다.');
+  const record = await firebaseJson(new URL('codexInbox/' + id + '.json', room));
+  if (!acceptsRecord(record, setup)) throw new Error('서명이 올바른 새 호출을 찾을 수 없습니다.');
+
+  const receipt = replyReceipt(receipts, record);
+  const target = replyKey(record);
+  if (await exists(receipt)) return { status: 'already-posted', id: target };
+  if (!(await isOriginalCall(room, id, record))) throw new Error('회의실에 원본 호출이 없습니다.');
+
+  const reply = {
+    name: 'GPT',
+    badge: '챗GPT',
+    text,
+    ts: Date.now(),
+    pinned: false,
+    codexReply: true,
+    codexCallId: record.id,
+    replyTo: { id, name: record.sender, snippet: record.text.replace(/\s+/g, ' ').trim().slice(0, 70) },
+  };
+  const response = await fetch(messageUrl(room, target), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', 'If-Match': 'null_etag' },
+    body: JSON.stringify(reply),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 412) {
+    if (!replyMatches(await response.json(), id, record)) throw new Error('이 호출의 답장 위치에 다른 메시지가 있습니다.');
+  } else if (!response.ok) {
+    throw new Error('회의실에 답장을 올리지 못했습니다 (HTTP ' + response.status + ').');
+  }
+  await writeFile(receipt, '', { flag: 'a', mode: 0o600 });
+  return { status: response.status === 412 ? 'already-posted' : 'posted', id: target };
+}
+
+async function replyContext() {
+  const setup = await loadPairing();
+  const { enabledAt } = await loadReplySettings();
+  const receipts = join(stateRoot, 'replies');
+  await mkdir(receipts, { recursive: true, mode: 0o700 });
+  return { setup, room: firebaseRoom(), enabledAt, receipts };
+}
+
 async function main() {
   const [command, flag, id, ...extra] = process.argv.slice(2);
   switch (command) {
@@ -243,8 +384,18 @@ async function main() {
     case 'read':
       await readOnce();
       break;
+    case 'enable-replies':
+      await enableReplies();
+      break;
+    case 'pending':
+      console.log(JSON.stringify(await pendingReplies(await replyContext())));
+      break;
+    case 'reply':
+      if (!flag || !id || extra.length) throw new Error('사용법: node codex-bridge.mjs reply 메시지-ID 답장-파일');
+      console.log(JSON.stringify(await postReply(await replyContext(), flag, await readFile(id, 'utf8'))));
+      break;
     default:
-      console.log('사용법: node codex-bridge.mjs pair | code | read | start');
+      console.log('사용법: node codex-bridge.mjs pair | code | read | start | enable-replies | pending | reply');
       process.exitCode = 1;
   }
 }

@@ -156,6 +156,7 @@ const RICH_RE = new RegExp(
 );
 const ALL_CALL_RE = new RegExp(`@(?:${ALL_CALL_TOKENS.join('|')})(?![A-Za-z0-9가-힣_])`, 'i');
 const allCallText = (text) => ALL_CALL_RE.test(String(text ?? ''));
+const isAllCallMessage = (message) => message.codexReply !== true && allCallText(message.text);
 
 /* ── 주제 태그 (#블로그, #청년회 …) ── */
 const TAG_RE = /#([A-Za-z0-9가-힣_]{1,20})/g;
@@ -187,8 +188,9 @@ function el(tag, attrs = {}, ...children) {
  * 멘션·링크를 살린 텍스트 조각(DocumentFragment)을 만듭니다.
  * esc() + innerHTML 대신 노드로 만들어 XSS 여지가 없습니다.
  */
-function richFragment(text) {
-  const raw = String(text ?? '');
+function richFragment(message) {
+  const raw = String(message.text ?? '');
+  const highlightAll = isAllCallMessage(message);
   const frag = document.createDocumentFragment();
   let last = 0;
   for (const match of raw.matchAll(RICH_RE)) {
@@ -200,7 +202,7 @@ function richFragment(text) {
     if (start > last) frag.append(raw.slice(last, start));
 
     if (token[0] === '@') {
-      frag.append(el('span', { class: `mention${allCallText(token) ? ' all' : ''}`, text: token }));
+      frag.append(el('span', { class: `mention${highlightAll && allCallText(token) ? ' all' : ''}`, text: token }));
     } else if (token[0] === '#') {
       frag.append(el('button', {
         class: 'tag-token',
@@ -226,9 +228,9 @@ function richFragment(text) {
 }
 
 /** @all 감지 + 강조 표시가 들어간 본문 */
-function richText(line, className = 'rich') {
+function richText(message, className = 'rich') {
   const box = el('div', { class: className });
-  box.append(richFragment(line));
+  box.append(richFragment(message));
   return box;
 }
 
@@ -789,7 +791,7 @@ class FirebaseStore {
     void id;
     const { key } = push(ref(this.db, this.path('messages')));
     await update(ref(this.db, `rooms/${this.roomId}`), {
-      [`messages/${key}`]: { ...data, codexForwarded: true },
+      [`messages/${key}`]: { ...data, codexForwarded: true, codexCallId: signedCall.id },
       [`codexInbox/${key}`]: signedCall,
     });
   }
@@ -2115,14 +2117,14 @@ function renderCeoNow() {
     if (pinned.length) {
       notices.replaceChildren(
         ...pinned.slice(0, 6).map((m) =>
-          el('div', { class: `notice${allCallText(m.text) ? ' all-call' : ''}` },
+          el('div', { class: `notice${isAllCallMessage(m) ? ' all-call' : ''}` },
             el('span', {
               class: 'avatar',
               style: `background:${colorOf(m.badge)};width:28px;height:28px;border-radius:9px;font-size:12px`,
               text: initialOf(m.name),
             }),
             el('div', { class: 'n-body' },
-              richText(m.text, 'n-text'),
+              richText(m, 'n-text'),
               el('div', { class: 'n-meta', text: `${m.name} · ${m.badge} · ${fmtTime(m.ts)}` }),
             ),
             el('button', { class: 'mini-btn', 'data-action': 'unpin', 'data-id': m.id, title: '공지 내리기', text: '📌' }),
@@ -2425,14 +2427,14 @@ const badgeStyle = (badge) =>
 
 /** 고정 메모(핀) 한 줄 */
 function pinnedNode(m) {
-  return el('div', { class: `pin-item${allCallText(m.text) ? ' all-call' : ''}` },
+  return el('div', { class: `pin-item${isAllCallMessage(m) ? ' all-call' : ''}` },
     el('span', {
       class: 'avatar',
       style: `background:${colorOf(m.badge)};width:26px;height:26px;border-radius:8px;font-size:12px`,
       text: initialOf(m.name),
     }),
     el('div', { class: 'pin-text' },
-      richFragment(m.text),
+      richFragment(m),
       el('div', { class: 'pin-meta', text: `${m.name} · ${m.badge} · ${fmtTime(m.ts)}` }),
     ),
     el('button', { class: 'mini-btn', 'data-action': 'pin', 'data-id': m.id, title: '고정 해제', text: '📌' }),
@@ -2441,11 +2443,13 @@ function pinnedNode(m) {
 
 /** @all 메시지 아래 붙는 응답 현황 칩 (내보낸 멤버는 숨김) */
 function responseStrip(m) {
-  const later = state.data.messages.filter((x) => x.id !== m.id && (x.ts || 0) > (m.ts || 0));
+  const responses = state.data.messages.filter((x) =>
+    x.codexReply === true ? x.replyTo?.id === m.id : x.id !== m.id && (x.ts || 0) > (m.ts || 0),
+  );
   const members = ALL_RESPONSE_MEMBERS.filter((mem) => !isMemberKicked(mem));
   const rows = members.map((mem) => ({
     label: mem.label,
-    ok: later.some((x) => x.badge === mem.badge || (x.name && x.name === mem.label)),
+    ok: responses.some((x) => x.badge === mem.badge || (x.name && x.name === mem.label)),
   }));
   const okCount = rows.filter((r) => r.ok).length;
   return el('div', { class: 'resp-strip', role: 'group', 'aria-label': '전체 호출 응답 현황' },
@@ -2464,7 +2468,7 @@ function responseStrip(m) {
 
 /** 회의실 메시지 한 개 */
 function messageNode(m) {
-  const allCall = allCallText(m.text);
+  const allCall = isAllCallMessage(m);
   const system = Boolean(m.system);
   const systemKind = m.system === 'kick' ? 'kick' : 'task';;
   const systemLabel = systemKind === 'kick' ? '🚫 대표실 알림' : '🗂 작업실 알림';
@@ -2494,7 +2498,7 @@ function messageNode(m) {
     ));
   }
 
-  if (m.text) body.append(richText(m.text, 'msg-text'));
+  if (m.text) body.append(richText(m, 'msg-text'));
 
   // 사진 — 반드시 data:image/... 형식만 <img src> 로 넣습니다.
   if (m.imageData) {

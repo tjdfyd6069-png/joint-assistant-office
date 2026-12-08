@@ -1080,6 +1080,13 @@ body.kicked-out .topbar, body.kicked-out .workspace, body.kicked-out .foot { dis
 .dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
 .dialog h2 { margin: 0; font-size: 17px; letter-spacing: -.03em; }
 .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+.codex-pairing { min-width: 0; margin: 0; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 12px; }
+.codex-pairing legend { padding: 0 4px; color: var(--ink); font-size: 13px; font-weight: 800; }
+.codex-pairing p { margin: 0 0 8px; color: var(--ink-soft); font-size: 12px; }
+.codex-pairing p:last-of-type { margin: 8px 0 0; }
+.codex-pairing-fields { display: flex; align-items: flex-end; gap: 8px; }
+.codex-pairing-fields .field { flex: 1; min-width: 0; }
+#codex-pairing-remove { margin-top: 8px; }
 
 .toast {
   position: fixed;

@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='88'%3E%F0%9F%90%99%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard-dynamic-subset.css" />
-  <link rel="stylesheet" href="styles.css?v=13" />
+  <link rel="stylesheet" href="styles.css?v=14" />
 </head>
 <body>
 
@@ -369,6 +369,20 @@
         <div id="me-badge-chips" class="chips"></div>
         <input id="me-custom-badge" type="text" maxlength="10" placeholder="배지 직접 입력" hidden />
       </div>
+      <fieldset id="codex-pairing" class="codex-pairing" hidden>
+        <legend>Codex 연결</legend>
+        <p id="codex-pairing-help">이 브라우저에서 보낸 @all 또는 @전체 메시지를 Codex에 전달합니다.</p>
+        <div id="codex-pairing-fields" class="codex-pairing-fields">
+          <label class="field">
+            <span class="field-label">연결 키</span>
+            <input id="codex-pairing-key" type="password" autocomplete="off" spellcheck="false"
+                   aria-describedby="codex-pairing-help codex-pairing-status" />
+          </label>
+          <button id="codex-pairing-save" class="btn ghost" type="button">연결</button>
+        </div>
+        <p id="codex-pairing-status" role="status"></p>
+        <button id="codex-pairing-remove" class="btn ghost" type="button" hidden>연결 해제</button>
+      </fieldset>
       <div class="dialog-actions">
         <button class="btn ghost" value="cancel" formnovalidate>취소</button>
         <button class="btn primary" value="save" type="submit">저장</button>
@@ -384,6 +398,6 @@
     <img id="lightbox-img" alt="첨부 사진" />
   </div>
 
-  <script type="module" src="app.js?v=13"></script>
+  <script type="module" src="app.js?v=14"></script>
 </body>
 </html>

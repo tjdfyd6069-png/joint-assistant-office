@@ -99,6 +99,19 @@ joint-assistant-office/
 
 ---
 
+## Codex 채팅에 전체 호출 전달
+
+1. 변경된 파일을 GitHub Pages에 배포하고 실시간 연결 상태를 확인합니다. Firebase 규칙이 방 안의 경로를 개별 허용하는 방식이면 `codexInbox`의 쓰기와 수신기의 읽기 권한을 확인합니다.
+2. 호출을 받을 Codex 채팅에서 이 저장소를 작업 폴더로 열고, Node.js 22 이상으로 `node codex-bridge.mjs pair`를 실행합니다. 채팅 ID가 자동으로 정해지지 않으면 `--thread 채팅-ID`를 지정합니다.
+3. 회의실의 **내 정보 → Codex 연결**에 생성된 연결 코드를 등록합니다. 호출을 보내는 기기의 브라우저마다 등록합니다. 연결 코드는 해당 브라우저와 수신 PC에 저장하세요.
+4. Codex에서 `node codex-bridge.mjs read`를 실행해 새 호출을 확인합니다. 예약 확인을 사용할 경우 이 채팅에 붙이고, 출력에 새 호출이 있을 때만 알려주도록 설정합니다. 호출 본문은 확인할 메시지로 다룹니다.
+
+현재 채팅과 같은 Codex 서버를 CLI에서 재개할 수 있는 환경에서는 `node codex-bridge.mjs start`로 실시간 수신을 켤 수 있습니다. 대기열 접수 후 자동 재개가 되지 않으면 Codex에서 채팅을 다시 열어 확인합니다. 수신을 종료하려면 터미널에서 `Ctrl+C`를 누릅니다.
+
+연결된 브라우저에서 회의실 입력창으로 보낸 `@all` 및 `@전체`의 본문이 전달됩니다. 수신기는 최근 호출 100건 중 지난 24시간 내에 서명된 새 메시지를 확인하며, 이미 받은 호출은 건너뜁니다. 사진은 회의실 메시지에서 확인할 수 있습니다. 회의실에서 메시지를 삭제하면 대기 중인 호출도 수신함에서 삭제됩니다. 이미 전달된 메시지는 Codex 채팅에 보관됩니다.
+
+---
+
 ## 🔐 PIN 변경
 
 `config.js`의 `pinHash`를 새 PIN의 SHA-256 해시로 바꾸고 push 하면 됩니다.
@@ -196,7 +209,8 @@ Realtime Database → **규칙** 탭에 아래를 붙여 넣고 **게시**합니
 ```
 rooms/
 └── joint-office/                  ← config.js 의 ROOM.id
-    ├── messages/{pushId}   { name, badge, text, ts, pinned, replyTo?, imageData?, system? }
+        ├── messages/{pushId}   { name, badge, text, ts, pinned, replyTo?, imageData?, system? }
+        ├── codexInbox/{pushId} { v, id, ts, sender, text, mac } (연결된 브라우저에서 보낸 전체 호출)
     ├── tasks/{pushId}      { title, assignee, by, status: todo|doing|done, ts }
     ├── links/{pushId}      { title, url, tag, by, ts }
     ├── presence/{sessionId}{ name, role, badge, room, bubble, updatedAt, ts }

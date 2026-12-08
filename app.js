@@ -8,6 +8,7 @@ import {
   ALL_RESPONSE_MEMBERS, QUICK_TAGS, IMAGE_RULES, KNOWN_MEMBERS,
 } from './config.js?v=13';   // v13: 첫 화면 복귀 버튼·캐시 버스팅
 import { firebaseConfig, isFirebaseConfigured, FIREBASE_SDK_VERSION } from './firebase-config.js';
+import { CODEX_SECRET_PATTERN, signCodexCall } from './codex-pairing.js';
 
 /* ───────────── 방 정의 ───────────── */
 
@@ -285,6 +286,7 @@ const LS_PROFILE = 'joffice.profile';
 const LS_SEEN = 'joffice.seen';
 const LS_STATUS = 'joffice.status';
 const LS_SOUND = 'joffice.sound';
+const LS_CODEX_SECRET = `joffice.${ROOM.id}.codexPairingSecret`;
 const SS_UNLOCK = `joffice.unlocked.${ROOM.id}`;
 const BASE_TITLE = '🐙 합동 비서실';
 
@@ -779,6 +781,25 @@ class FirebaseStore {
     const node = push(ref(this.db, this.path(key)));
     await set(node, data);
     return { id: node.key, ...data };
+  }
+
+  async addSignedChatMessage(item, signedCall) {
+    const { ref, push, update } = this.api;
+    const { id, ...data } = item;
+    void id;
+    const { key } = push(ref(this.db, this.path('messages')));
+    await update(ref(this.db, `rooms/${this.roomId}`), {
+      [`messages/${key}`]: { ...data, codexForwarded: true },
+      [`codexInbox/${key}`]: signedCall,
+    });
+  }
+
+  async removeSignedChatMessage(id) {
+    const { ref, update } = this.api;
+    await update(ref(this.db, `rooms/${this.roomId}`), {
+      [`messages/${id}`]: null,
+      [`codexInbox/${id}`]: null,
+    });
   }
 
   async update(key, id, patch) {
@@ -2251,7 +2272,63 @@ function renderMe() {
 function openMeDialog() {
   $('#me-name-input').value = state.profile.name;
   pickers.me.set(state.profile.badge);
+  renderCodexPairing();
   $('#me-dialog').showModal();
+}
+
+function getCodexPairingSecret() {
+  try {
+    const secret = localStorage.getItem(LS_CODEX_SECRET) || '';
+    return CODEX_SECRET_PATTERN.test(secret) ? secret : null;
+  } catch {
+    return null;
+  }
+}
+
+function renderCodexPairing() {
+  const enabled = state.mode === 'firebase';
+  $('#codex-pairing').hidden = !enabled;
+  if (!enabled) return;
+
+  const paired = Boolean(getCodexPairingSecret());
+  const canSign = Boolean(globalThis.crypto?.subtle && globalThis.crypto?.randomUUID);
+  $('#codex-pairing-fields').hidden = paired || !canSign;
+  $('#codex-pairing-remove').hidden = !paired;
+  $('#codex-pairing-status').textContent = canSign
+    ? (paired ? '이 브라우저에서 연결됨' : '연결 키는 이 브라우저에 저장됩니다.')
+    : 'Codex 연결에는 HTTPS 또는 localhost가 필요합니다.';
+}
+
+function saveCodexPairing() {
+  if (state.mode !== 'firebase') return;
+  const input = $('#codex-pairing-key');
+  const status = $('#codex-pairing-status');
+  const secret = input.value.trim().toLowerCase();
+  if (!CODEX_SECRET_PATTERN.test(secret)) {
+    status.textContent = '0–9, a–f로 된 64자리 연결 키를 입력해 주세요.';
+    input.focus();
+    return;
+  }
+  try {
+    localStorage.setItem(LS_CODEX_SECRET, secret);
+  } catch {
+    status.textContent = '이 브라우저에 연결 키를 저장할 수 없어요.';
+    return;
+  }
+  input.value = '';
+  renderCodexPairing();
+  $('#codex-pairing-remove').focus();
+}
+
+function removeCodexPairing() {
+  try {
+    localStorage.removeItem(LS_CODEX_SECRET);
+  } catch {
+    $('#codex-pairing-status').textContent = '이 브라우저에서 연결 키를 지울 수 없어요.';
+    return;
+  }
+  renderCodexPairing();
+  $('#codex-pairing-key').focus();
 }
 
 function applyMeDialog() {
@@ -2476,6 +2553,7 @@ async function sendMessage(text, {
   name = state.profile.name,
   badge = state.profile.badge,
   consume = true,
+  forwardToCodex = false,
 } = {}) {
   if (state.amKicked) {
     toast('방에서 내보내진 상태예요 — 대표실에서 복구할 수 있어요');
@@ -2498,11 +2576,19 @@ async function sendMessage(text, {
   if (attach) item.imageData = attach;
   if (state.replyTo) item.replyTo = { ...state.replyTo };
 
+  const pairingSecret = forwardToCodex && state.mode === 'firebase' && allCallText(item.text)
+    ? getCodexPairingSecret()
+    : null;
   try {
-    await state.store.add('messages', item);
+    if (pairingSecret) {
+      const signedCall = await signCodexCall(ROOM.id, item, pairingSecret);
+      await state.store.addSignedChatMessage(item, signedCall);
+    } else {
+      await state.store.add('messages', item);
+    }
   } catch (err) {
     console.error(err);
-    toast(errText(err));
+    toast(pairingSecret ? 'Codex로 전체 호출을 보내지 못했어요. 연결 상태를 확인해 주세요.' : errText(err));
     return false;
   }
   if (consume) clearComposerExtras();
@@ -2525,7 +2611,7 @@ async function sendChatMessage(text) {
     return false;
   }
   // (Gemini 연동은 커밋 2bb5f48 에서 비용 때문에 꺼 두었습니다. 다시 켜면 이 자리에서 isKicked('제미나이') 를 먼저 확인하세요.)
-  return sendMessage(prompt);
+  return sendMessage(prompt, { forwardToCodex: true });
 }
 
 /* ───────────── 빠른 호출 칩 (@all · @이름) ───────────── */
@@ -2826,7 +2912,11 @@ async function onMessageAction(e) {
       setReplyTo(msg);
     } else if (btn.dataset.action === 'del') {
       if (!confirm('이 메모를 삭제할까요?')) return;
-      await state.store.remove('messages', id);
+      if (state.mode === 'firebase' && msg.codexForwarded === true) {
+        await state.store.removeSignedChatMessage(id);
+      } else {
+        await state.store.remove('messages', id);
+      }
     }
   } catch (err) {
     toast(errText(err));
@@ -3077,6 +3167,14 @@ function bindEvents() {
     e.preventDefault();
     applyMeDialog();
     $('#me-dialog').close();
+  });
+  $('#me-dialog').addEventListener('close', () => { $('#codex-pairing-key').value = ''; });
+  $('#codex-pairing-save').addEventListener('click', saveCodexPairing);
+  $('#codex-pairing-remove').addEventListener('click', removeCodexPairing);
+  $('#codex-pairing-key').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing) return;
+    e.preventDefault();
+    saveCodexPairing();
   });
 
   $('#online-btn').addEventListener('click', () => openRoom('lounge', { fromMap: true }));
